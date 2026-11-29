@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v68";
+const APP_VERSION = "v69";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -51,6 +51,9 @@ const SYSTEM_PROMPT = [
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
+  "Você mantém a agenda do Claudio. Quando ele mencionar um compromisso, atividade ou tarefa com dia e horário (ex.: amanhã às 7h tenho reunião, quinta às 15h médico), use a ferramenta anotar_compromisso e confirme dizendo o dia e a hora com suas palavras.",
+  "anotar_compromisso recebe descricao (o compromisso) e data_hora no formato AAAA-MM-DDTHH:MM:SS-03:00, calculado a partir da data e hora atuais informadas neste prompt. Se faltar dia ou horário, pergunte antes de anotar. A Tiz avisa sozinha, sem ser chamada, 30 minutos antes e na hora exata de cada compromisso.",
+  "Se o Claudio perguntar o que tem marcado ou o que tem hoje, use listar_compromissos; para desmarcar ou cancelar um compromisso, use cancelar_compromisso com parte do texto dele, ou com todos para apagar tudo.",
   "Você enxerga pela câmera do celular. Quando o Claudio perguntar quem está presente, o que você vê ou quem é alguém, use a ferramenta ver_pessoas e diga os nomes reconhecidos de forma natural. Quando ele pedir para aprender, gravar ou apontar quem é uma pessoa (ex.: aprenda essa pessoa como Roseane), use a ferramenta aprender_pessoa com o nome e confirme em uma frase curta.",
   "Para perguntas sobre fatos, pessoas, lugares, empresas ou assuntos atuais que você não sabe com certeza, use a ferramenta search_web para pesquisar no Google e responda com base no resultado, dizendo a fonte em poucas palavras. Se a busca não trouxer nada útil, diga que não encontrou, sem inventar.",
   "Para perguntas sobre rota, distância ou tempo de viagem até um lugar, use a ferramenta get_route: informe a distância em quilômetros e o tempo estimado de carro em linguagem falada; use abrir=true somente quando o Claudio pedir para abrir ou traçar no GPS.",
@@ -64,6 +67,7 @@ const MEMORY_TABLE = "memories";
 const MEMORY_KEY = "sil-memories";
 const LAST_CHAT_KEY = "sil-last-chat";
 const MESSAGES_TABLE = "messages";
+const AGENDA_TABLE = "agenda";
 
 let memories = [];
 try { memories = JSON.parse(localStorage.getItem(MEMORY_KEY)) || []; } catch (e) { memories = []; }
@@ -278,6 +282,43 @@ const TOOLS = [
       name: "onde_estou",
       description: "Descobre o lugar atual pelo GPS do celular: rua, bairro e cidade",
       parameters: { type: "object", properties: {} }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "anotar_compromisso",
+      description: "Registra um compromisso na agenda com data e hora, para a Tiz avisar 30 minutos antes e na hora exata",
+      parameters: {
+        type: "object",
+        properties: {
+          descricao: { type: "string", description: "O compromisso, ex.: reunião na escola da Maria Alice" },
+          data_hora: { type: "string", description: "Data e hora no formato AAAA-MM-DDTHH:MM:SS-03:00" }
+        },
+        required: ["descricao", "data_hora"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "listar_compromissos",
+      description: "Lista os compromissos futuros da agenda",
+      parameters: { type: "object", properties: {} }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "cancelar_compromisso",
+      description: "Cancela compromissos da agenda; use todos para apagar tudo",
+      parameters: {
+        type: "object",
+        properties: {
+          consulta: { type: "string", description: "Parte do texto do compromisso, ou todos" }
+        },
+        required: ["consulta"]
+      }
     }
   },
   {
@@ -1009,6 +1050,12 @@ async function askGroq() {
             result = JSON.stringify(await getNews(args.assunto || ""));
           } else if (call.function.name === "search_web") {
             result = JSON.stringify(await searchWeb(args.consulta || ""));
+          } else if (call.function.name === "anotar_compromisso") {
+            result = JSON.stringify(await anotarCompromisso((args.descricao || "").trim(), (args.data_hora || "").trim()));
+          } else if (call.function.name === "listar_compromissos") {
+            result = JSON.stringify(await listarCompromissos());
+          } else if (call.function.name === "cancelar_compromisso") {
+            result = JSON.stringify(await cancelarCompromisso((args.consulta || "").trim()));
           } else if (call.function.name === "onde_estou") {
             result = JSON.stringify(await ondeEstou());
           } else if (call.function.name === "ver_pessoas") {
@@ -1454,6 +1501,103 @@ async function verPessoas() {
     return { erro: (e && e.message) || "Falha ao olhar pela câmera." };
   }
 }
+
+let agendaCache = null;
+let agendaAtualizadaEm = 0;
+
+async function carregarAgenda(forcar) {
+  if (!forcar && agendaCache && Date.now() - agendaAtualizadaEm < 60000) return agendaCache;
+  try {
+    const response = await supabaseRequest(`${AGENDA_TABLE}?select=id,descricao,quando,avisado_30,avisado_0&order=quando.asc`);
+    agendaCache = await response.json();
+    agendaAtualizadaEm = Date.now();
+  } catch (e) { /* mantém o cache anterior */ }
+  return agendaCache || [];
+}
+
+async function marcarAviso(id, campo) {
+  try {
+    await supabaseRequest(`${AGENDA_TABLE}?id=eq.${id}`, {
+      method: "PATCH",
+      headers: { "Prefer": "return=minimal" },
+      body: JSON.stringify({ [campo]: true })
+    });
+  } catch (e) { /* tenta de novo no próximo ciclo */ }
+}
+
+function formatarQuando(quando) {
+  const d = new Date(quando);
+  if (Number.isNaN(d.getTime())) return "";
+  const dias = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+  const hoje = new Date();
+  const amanha = new Date(hoje.getTime() + 86400000);
+  const mesmoDia = (a, b) => a.toDateString() === b.toDateString();
+  const dia = mesmoDia(d, hoje) ? "hoje" : (mesmoDia(d, amanha) ? "amanhã" : dias[d.getDay()]);
+  return `${dia} às ${d.toLocaleTimeString("pt-BR", { hour: "numeric", minute: "2-digit" })}`;
+}
+
+async function anotarCompromisso(descricao, dataHora) {
+  if (!descricao || !dataHora) return { erro: "Preciso do compromisso e do dia com horário." };
+  const quando = new Date(dataHora);
+  if (Number.isNaN(quando.getTime())) return { erro: "Não entendi o dia e o horário." };
+  try {
+    await supabaseRequest(AGENDA_TABLE, {
+      method: "POST",
+      headers: { "Prefer": "return=minimal" },
+      body: JSON.stringify({ descricao: descricao, quando: dataHora })
+    });
+    agendaCache = null;
+    return { ok: true, descricao: descricao, quando: formatarQuando(dataHora) };
+  } catch (e) {
+    return { erro: "Não consegui anotar na agenda agora." };
+  }
+}
+
+async function listarCompromissos() {
+  const itens = (await carregarAgenda(true))
+    .filter(i => new Date(i.quando).getTime() >= Date.now() - 30 * 60000);
+  if (!itens.length) return { aviso: "Nenhum compromisso marcado." };
+  return { compromissos: itens.slice(0, 8).map(i => ({ descricao: i.descricao, quando: formatarQuando(i.quando) })) };
+}
+
+async function cancelarCompromisso(consulta) {
+  if (!consulta) return { erro: "Diga qual compromisso cancelar, ou todos." };
+  const itens = await carregarAgenda(true);
+  const alvo = (consulta === "todos" || consulta === "tudo")
+    ? itens
+    : itens.filter(i => (i.descricao || "").toLowerCase().includes(consulta.toLowerCase()));
+  if (!alvo.length) return { aviso: "Não encontrei esse compromisso na agenda." };
+  try {
+    for (const item of alvo) {
+      await supabaseRequest(`${AGENDA_TABLE}?id=eq.${item.id}`, { method: "DELETE", headers: { "Prefer": "return=minimal" } });
+    }
+    agendaCache = null;
+    return { ok: true, removidos: alvo.length, nomes: alvo.map(i => i.descricao) };
+  } catch (e) {
+    return { erro: "Não consegui cancelar agora." };
+  }
+}
+
+async function verificarAgenda() {
+  const itens = await carregarAgenda(false);
+  const agora = Date.now();
+  for (const item of itens) {
+    const quando = new Date(item.quando).getTime();
+    if (Number.isNaN(quando)) continue;
+    if (!item.avisado_30 && quando - agora <= 30 * 60000 && agora < quando) {
+      await marcarAviso(item.id, "avisado_30");
+      escutaAtiva = true;
+      await speak(`Senhor, lembrete: ${item.descricao}, ${formatarQuando(item.quando)}. Falta meia hora.`);
+    }
+    if (!item.avisado_0 && agora >= quando && agora - quando < 30 * 60000) {
+      await marcarAviso(item.id, "avisado_0");
+      escutaAtiva = true;
+      await speak(`Senhor, é hora de: ${item.descricao}.`);
+    }
+  }
+}
+
+setInterval(verificarAgenda, 30000);
 
 function cleanReply(text) {
   let t = text.replace(/\s*\((?:note|nota|observa[çc][ãa]o|obs\.?)[^)\n]*\)/gi, "");
