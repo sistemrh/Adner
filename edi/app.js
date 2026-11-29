@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v69";
+const APP_VERSION = "v70";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -1536,17 +1536,59 @@ function formatarQuando(quando) {
   return `${dia} às ${d.toLocaleTimeString("pt-BR", { hour: "numeric", minute: "2-digit" })}`;
 }
 
+function pluginAvisos() {
+  const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NotificationListener;
+  return (plugin && plugin.agendarAviso) ? plugin : null;
+}
+
+function agendarAlarmes(item) {
+  const plugin = pluginAvisos();
+  if (!plugin) return;
+  const quando = new Date(item.quando).getTime();
+  if (Number.isNaN(quando)) return;
+  if (!item.avisado_30) {
+    const t30 = quando - 30 * 60000;
+    if (t30 > Date.now()) {
+      plugin.agendarAviso({ id: item.id * 10 + 3, quando: t30, titulo: "Tiz — Lembrete", texto: item.descricao + " — falta meia hora" });
+    }
+  }
+  if (!item.avisado_0 && quando > Date.now()) {
+    plugin.agendarAviso({ id: item.id * 10 + 7, quando: quando, titulo: "Tiz — Hora de", texto: item.descricao });
+  }
+}
+
+function cancelarAlarmes(item) {
+  const plugin = pluginAvisos();
+  if (!plugin) return;
+  plugin.cancelarAviso({ id: item.id * 10 + 3 });
+  plugin.cancelarAviso({ id: item.id * 10 + 7 });
+}
+
+async function sincronizarAlarmes() {
+  const itens = await carregarAgenda(false);
+  for (const item of itens) {
+    const quando = new Date(item.quando).getTime();
+    if (Number.isNaN(quando) || quando + 30 * 60000 < Date.now()) {
+      cancelarAlarmes(item);
+      continue;
+    }
+    agendarAlarmes(item);
+  }
+}
+
 async function anotarCompromisso(descricao, dataHora) {
   if (!descricao || !dataHora) return { erro: "Preciso do compromisso e do dia com horário." };
   const quando = new Date(dataHora);
   if (Number.isNaN(quando.getTime())) return { erro: "Não entendi o dia e o horário." };
   try {
-    await supabaseRequest(AGENDA_TABLE, {
+    const response = await supabaseRequest(AGENDA_TABLE, {
       method: "POST",
-      headers: { "Prefer": "return=minimal" },
+      headers: { "Prefer": "return=representation" },
       body: JSON.stringify({ descricao: descricao, quando: dataHora })
     });
+    const itens = await response.json();
     agendaCache = null;
+    if (itens && itens[0]) agendarAlarmes(itens[0]);
     return { ok: true, descricao: descricao, quando: formatarQuando(dataHora) };
   } catch (e) {
     return { erro: "Não consegui anotar na agenda agora." };
@@ -1586,11 +1628,15 @@ async function verificarAgenda() {
     if (Number.isNaN(quando)) continue;
     if (!item.avisado_30 && quando - agora <= 30 * 60000 && agora < quando) {
       await marcarAviso(item.id, "avisado_30");
+      item.avisado_30 = true;
+      cancelarAlarmes(item);
       escutaAtiva = true;
       await speak(`Senhor, lembrete: ${item.descricao}, ${formatarQuando(item.quando)}. Falta meia hora.`);
     }
     if (!item.avisado_0 && agora >= quando && agora - quando < 30 * 60000) {
       await marcarAviso(item.id, "avisado_0");
+      item.avisado_0 = true;
+      cancelarAlarmes(item);
       escutaAtiva = true;
       await speak(`Senhor, é hora de: ${item.descricao}.`);
     }
@@ -1598,6 +1644,7 @@ async function verificarAgenda() {
 }
 
 setInterval(verificarAgenda, 30000);
+setTimeout(sincronizarAlarmes, 3000);
 
 function cleanReply(text) {
   let t = text.replace(/\s*\((?:note|nota|observa[çc][ãa]o|obs\.?)[^)\n]*\)/gi, "");

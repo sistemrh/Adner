@@ -139,6 +139,63 @@ public class NotificationListenerPlugin extends Plugin {
   }
 
   @PluginMethod
+  public void agendarAviso(final PluginCall call) {
+    int id = call.getInt("id", 0);
+    Double quando = call.getDouble("quando", 0.0);
+    String titulo = call.getString("titulo", "Tiz");
+    String texto = call.getString("texto", "");
+    if (id == 0 || quando == null || quando <= 0) {
+      call.reject("Dados incompletos para o aviso");
+      return;
+    }
+    long millis = quando.longValue();
+    if (millis <= System.currentTimeMillis()) {
+      call.resolve();
+      return;
+    }
+    try {
+      android.content.Intent i = new android.content.Intent(getContext(), AlarmReceiver.class);
+      i.putExtra("id", id);
+      i.putExtra("titulo", titulo);
+      i.putExtra("texto", texto);
+      PendingIntent pi = PendingIntent.getBroadcast(getContext(), id, i,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+      android.app.AlarmManager am = (android.app.AlarmManager) getContext().getSystemService(Context.ALARM_SERVICE);
+      try {
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+          am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, millis, pi);
+        } else {
+          am.setExact(android.app.AlarmManager.RTC_WAKEUP, millis, pi);
+        }
+      } catch (Exception e) {
+        am.set(android.app.AlarmManager.RTC_WAKEUP, millis, pi);
+      }
+      call.resolve();
+    } catch (Exception e) {
+      call.reject("Falha ao agendar: " + e.getMessage());
+    }
+  }
+
+  @PluginMethod
+  public void cancelarAviso(final PluginCall call) {
+    int id = call.getInt("id", 0);
+    if (id == 0) {
+      call.resolve();
+      return;
+    }
+    try {
+      android.content.Intent i = new android.content.Intent(getContext(), AlarmReceiver.class);
+      PendingIntent pi = PendingIntent.getBroadcast(getContext(), id, i,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+      android.app.AlarmManager am = (android.app.AlarmManager) getContext().getSystemService(Context.ALARM_SERVICE);
+      am.cancel(pi);
+      call.resolve();
+    } catch (Exception e) {
+      call.resolve();
+    }
+  }
+
+  @PluginMethod
   public void openAppSettings(PluginCall call) {
     Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
       Uri.fromParts("package", getContext().getPackageName(), null));
