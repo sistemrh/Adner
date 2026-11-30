@@ -3,12 +3,13 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v70";
+const APP_VERSION = "v71";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
 let SPEECHIFY_API_KEYS = [];
 let SERPAPI_KEY = "";
+let TOMTOM_KEY = "";
 const SPEECHIFY_URL = "https://api.speechify.ai/v1/audio/stream";
 const SPEECHIFY_VOICES_URL = "https://api.speechify.ai/v1/voices";
 const SPEECHIFY_MODELS = ["simba-3.0", "simba-3.2"];
@@ -56,7 +57,8 @@ const SYSTEM_PROMPT = [
   "Se o Claudio perguntar o que tem marcado ou o que tem hoje, use listar_compromissos; para desmarcar ou cancelar um compromisso, use cancelar_compromisso com parte do texto dele, ou com todos para apagar tudo.",
   "Você enxerga pela câmera do celular. Quando o Claudio perguntar quem está presente, o que você vê ou quem é alguém, use a ferramenta ver_pessoas e diga os nomes reconhecidos de forma natural. Quando ele pedir para aprender, gravar ou apontar quem é uma pessoa (ex.: aprenda essa pessoa como Roseane), use a ferramenta aprender_pessoa com o nome e confirme em uma frase curta.",
   "Para perguntas sobre fatos, pessoas, lugares, empresas ou assuntos atuais que você não sabe com certeza, use a ferramenta search_web para pesquisar no Google e responda com base no resultado, dizendo a fonte em poucas palavras. Se a busca não trouxer nada útil, diga que não encontrou, sem inventar.",
-  "Para perguntas sobre rota, distância ou tempo de viagem até um lugar, use a ferramenta get_route: informe a distância em quilômetros e o tempo estimado de carro em linguagem falada; use abrir=true somente quando o Claudio pedir para abrir ou traçar no GPS.",
+  "Para perguntas sobre rota, distância ou tempo de viagem até um lugar, use a ferramenta get_route: informe a distância em quilômetros e o tempo estimado de carro em linguagem falada, mencionando o atraso de trânsito quando houver; use abrir=true somente quando o Claudio pedir para abrir ou traçar no GPS.",
+  "Quando o Claudio perguntar sobre trânsito, engarrafamento ou como está o caminho, use a ferramenta transito para verificar o trânsito ao vivo perto dele e resuma em uma frase natural.",
   "Para notícias, use a ferramenta get_news e faça um resumo falado das principais: agrupe os assuntos mais relevantes em poucas frases naturais, sem listar uma por uma, e cite a fonte quando fizer sentido.",
   "Você sabe a data e a hora atuais porque elas são informadas neste prompt. Use-as sem hesitar."
 ].join(" ");
@@ -249,8 +251,20 @@ const TOOLS = [
   {
     type: "function",
     function: {
+      name: "transito",
+      description: "Verifica o trânsito ao vivo perto da localização atual, informando ocorrências como congestionamentos, acidentes, obras e vias fechadas",
+      parameters: {
+        type: "object",
+        properties: {},
+        required: []
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
       name: "get_route",
-      description: "Calcula a rota de carro entre dois endereços ou lugares, informando distância e tempo estimado; pode abrir a rota no GPS do celular",
+      description: "Calcula a rota de carro entre dois endereços ou lugares, informando distância, tempo estimado e trânsito ao vivo; pode abrir a rota no GPS do celular",
       parameters: {
         type: "object",
         properties: {
@@ -932,6 +946,8 @@ async function carregarChaves() {
     SPEECHIFY_API_KEYS = fala ? fala.valor.split(",").map(k => k.trim()).filter(Boolean) : [];
     const busca = config.find(item => item.chave === "serpapi");
     SERPAPI_KEY = busca ? busca.valor.trim() : "";
+    const mapa = config.find(item => item.chave === "tomtom");
+    TOMTOM_KEY = mapa ? mapa.valor.trim() : "";
     if (!LLM_PROVIDERS.length) addMessage("error", "Nenhuma chave de inteligência no Supabase (tabela config).");
   } catch (e) {
     addMessage("error", "Não consegui ler as chaves no Supabase: " + ((e && e.message) || e));
@@ -1062,6 +1078,8 @@ async function askGroq() {
             result = JSON.stringify(await verPessoas());
           } else if (call.function.name === "aprender_pessoa") {
             result = JSON.stringify(await aprenderPessoa((args.nome || "").trim()));
+          } else if (call.function.name === "transito") {
+            result = JSON.stringify(await transitoPerto());
           } else if (call.function.name === "get_route") {
             result = JSON.stringify(await getRoute(args.destino || "", args.origem || "", !!args.abrir));
           } else if (call.function.name === "get_messages") {
@@ -1277,30 +1295,87 @@ function obterPosicaoAtual() {
   });
 }
 
+async function transitoPerto() {
+  await aguardarChaves();
+  if (!TOMTOM_KEY) return { erro: "Trânsito ao vivo ainda não configurado no Supabase." };
+  try {
+    let pos = null;
+    try { pos = await obterCoordenadas(); } catch (e) {
+      if (await pedirPermissaoLocalizacao()) pos = await obterCoordenadas();
+      else throw e;
+    }
+    if (!pos) pos = await obterPosicaoAtual();
+    if (!pos) return { erro: "Não consegui obter a localização atual." };
+    const delta = 0.05;
+    const bbox = `${pos.lon - delta},${pos.lat - delta},${pos.lon + delta},${pos.lat + delta}`;
+    const campos = encodeURIComponent('{incidents{properties{iconCategory,magnitudeOfDelay},geometry{type}}}');
+    const url = `https://api.tomtom.com/traffic/services/5/incidentDetails?key=${TOMTOM_KEY}&bbox=${bbox}&fields=${campos}&timeValidityFilter=present`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("trânsito " + response.status);
+    const data = await response.json();
+    const nomes = {
+      0: "ocorrência", 1: "acidente", 2: "neblina", 3: "condição perigosa", 4: "chuva forte",
+      5: "gelo na pista", 6: "congestionamento", 7: "faixa fechada", 8: "via fechada",
+      9: "obras na pista", 10: "vento forte", 11: "alagamento", 14: "veículo quebrado"
+    };
+    const itens = (data.incidents || []).slice(0, 8).map(i => {
+      const p = (i.properties || {});
+      return { tipo: nomes[p.iconCategory] || "ocorrência", gravidade: p.magnitudeOfDelay || 0 };
+    });
+    const contagem = {};
+    for (const it of itens) contagem[it.tipo] = (contagem[it.tipo] || 0) + 1;
+    return { total: (data.incidents || []).length, perto_de: pos.nome || "sua localização", ocorrências: contagem };
+  } catch (e) {
+    return { erro: (e && e.message) || "Falha ao consultar o trânsito." };
+  }
+}
+
 async function getRoute(destino, origem, abrir) {
   if (!destino) return { erro: "Destino não informado." };
   try {
     const chegada = await geocodeAddress(destino);
     const partida = origem ? await geocodeAddress(origem) : (await obterPosicaoAtual());
     if (!partida) return { erro: "Não consegui obter a localização de partida. Diga de onde você vai sair." };
-    const url = `https://router.project-osrm.org/route/v1/driving/${partida.lon},${partida.lat};${chegada.lon},${chegada.lat}?overview=false`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("rota " + response.status);
-    const data = await response.json();
-    if (!data.routes || !data.routes.length) return { erro: "Não encontrei rota por estrada até esse destino." };
-    const rota = data.routes[0];
+    let distancia = null, duracao = null, atraso = 0;
+    if (TOMTOM_KEY) {
+      try {
+        const ttUrl = `https://api.tomtom.com/maps/orbis/routing/calculateRoute/${partida.lat},${partida.lon}:${chegada.lat},${chegada.lon}/json?apiVersion=2&travelMode=car&traffic=true&key=${TOMTOM_KEY}`;
+        const ttResp = await fetch(ttUrl);
+        if (ttResp.ok) {
+          const tt = await ttResp.json();
+          if (tt.routes && tt.routes.length) {
+            const resumo = tt.routes[0].summary || {};
+            distancia = resumo.lengthInMeters || 0;
+            duracao = resumo.travelTimeInSeconds || 0;
+            atraso = resumo.trafficDelayInSeconds || 0;
+          }
+        }
+      } catch (e) { /* cai no OSRM */ }
+    }
+    if (!distancia || !duracao) {
+      const url = `https://router.project-osrm.org/route/v1/driving/${partida.lon},${partida.lat};${chegada.lon},${chegada.lat}?overview=false`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("rota " + response.status);
+      const data = await response.json();
+      if (!data.routes || !data.routes.length) return { erro: "Não encontrei rota por estrada até esse destino." };
+      const rota = data.routes[0];
+      distancia = rota.distance;
+      duracao = rota.duration;
+    }
     if (abrir) {
       const mapa = `https://www.google.com/maps/dir/?api=1&destination=${chegada.lat},${chegada.lon}&travelmode=driving` +
         (origem ? `&origin=${partida.lat},${partida.lon}` : "");
       try { window.open(mapa, "_blank"); } catch (e) { /* segue falando */ }
     }
-    return {
+    const resultado = {
       destino: chegada.nome,
       origem: partida.nome,
-      distancia_km: Math.round(rota.distance / 100) / 10,
-      duracao_min: Math.round(rota.duration / 60),
+      distancia_km: Math.round(distancia / 100) / 10,
+      duracao_min: Math.round(duracao / 60),
       abriu_gps: !!abrir
     };
+    if (atraso > 60) resultado.transito_min = Math.round(atraso / 60);
+    return resultado;
   } catch (e) {
     return { erro: (e && e.message) || "Falha ao calcular a rota." };
   }
