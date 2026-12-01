@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v71";
+const APP_VERSION = "v72";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -868,7 +868,7 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
   try { localStorage.setItem(LAST_CHAT_KEY, new Date().toISOString()); } catch (e) { /* private mode */ }
 
   history.push({ role: "user", content: command });
-  while (history.length > 11) history.splice(1, 2);
+  while (history.length > 9) history.splice(1, 2);
 
   try {
     const reply = await askGroq();
@@ -1016,6 +1016,7 @@ async function askGroq() {
     } catch (e) { /* sem função ainda: usa as chaves diretas */ }
     for (let tentativa = 0; !data && tentativa < LLM_PROVIDERS.length + 1; tentativa++) {
       const provedor = LLM_PROVIDERS[(llmAtivo + tentativa) % LLM_PROVIDERS.length];
+      if (!provedor || provedor.morta) continue;
       try {
         const response = await fetch(provedor.url, {
           method: "POST",
@@ -1042,14 +1043,22 @@ async function askGroq() {
           const detalhe = await response.json();
           if (detalhe.error && detalhe.error.message) erro = detalhe.error.message.split(".")[0];
         } catch (e) { /* mantém o status */ }
+        if (response.status === 401 || response.status === 403) {
+          provedor.morta = true;
+          erro = "Chave inválida no Supabase (" + provedor.nome + ").";
+        }
       } catch (e) {
         erro = (e && e.message) || erro;
       }
       if (tentativa < LLM_PROVIDERS.length) {
-        await new Promise(r => setTimeout(r, 2500));
+        const pausa = provedor.morta || erro.indexOf("Chave inválida") === 0 ? 0 : (erro.indexOf("429") !== -1 ? 1500 : 2500);
+        if (pausa) await new Promise(r => setTimeout(r, pausa));
       }
     }
-    if (!data) throw new Error(erro || "Nenhum cérebro disponível agora; tente de novo em instantes.");
+    if (!data) {
+      const vivas = LLM_PROVIDERS.filter(p => !p.morta).length;
+      throw new Error(vivas ? (erro || "Nenhum cérebro disponível agora; tente de novo em instantes.") : "Nenhuma chave de inteligência válida no Supabase, senhor. Precisamos atualizar as chaves do Groq.");
+    }
 
     const message = data.choices && data.choices[0] && data.choices[0].message;
     if (!message) return "Não consegui formular uma resposta.";
