@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v74";
+const APP_VERSION = "v75";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -142,6 +142,80 @@ async function loadMemories() {
   saveMemories();
 }
 loadMemories();
+
+// ===== Aprendizado local (sem depender de API) =====
+const CACHE_KEY = "sil-qa-cache";
+let qaCache = [];
+try { qaCache = JSON.parse(localStorage.getItem(CACHE_KEY)) || []; } catch (e) { qaCache = []; }
+let respostaVolatil = false;
+const FERRAMENTAS_Volateis = new Set(["get_weather", "get_news", "search_web", "transito", "get_route", "onde_estou", "get_messages", "ver_pessoas"]);
+
+function normalizarTexto(t) {
+  return (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function similaridade(a, b) {
+  const A = new Set(normalizarTexto(a).split(" "));
+  const B = new Set(normalizarTexto(b).split(" "));
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+function respostaLocal(texto) {
+  if (!texto || texto.length < 4) return null;
+  if (/^(ligue|abre|abra|anote|tome nota|aprenda|cancele|desmarque|marque)\b/i.test(texto.trim())) return null;
+  let melhor = null, nota = 0;
+  for (const item of qaCache) {
+    const s = similaridade(texto, item.q);
+    if (s > nota) { nota = s; melhor = item; }
+  }
+  return (melhor && nota >= 0.8) ? melhor.a : null;
+}
+
+function guardarCache(q, a) {
+  if (respostaVolatil || !q || !a || a.length < 3) return;
+  const chave = normalizarTexto(q);
+  qaCache = qaCache.filter(i => normalizarTexto(i.q) !== chave);
+  qaCache.push({ q: q, a: a, em: new Date().toISOString() });
+  if (qaCache.length > 120) qaCache = qaCache.slice(-120);
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(qaCache)); } catch (e) { /* cheio */ }
+}
+
+function capitalizar(t) {
+  return (t || "").trim().replace(/^\w/, c => c.toUpperCase());
+}
+
+const PADROES_APRENDIZADO = [
+  [/(?:meu nome (?:é|e)|me chamo)\s+(?:o\s+|a\s+)?([\p{L}']+(?:\s+[\p{L}']+){0,3})/iu, m => `O nome dele é ${capitalizar(m[1])}`],
+  [/(?:eu )?moro (?:em|no|na)\s+([\p{L}0-9']+(?:\s+[\p{L}0-9']+){0,4})/iu, m => `Ele mora em ${m[1]}`],
+  [/trabalho (?:na|no|em)\s+([\p{L}0-9']+(?:\s+[\p{L}0-9']+){0,4})/iu, m => `Ele trabalha na ${m[1]}`],
+  [/(?:meu (?:telefone|número|numero|celular|whatsapp) (?:é|e))\s+([0-9+()\-\s]{8,20})/iu, m => `O telefone dele é ${m[1].trim()}`],
+  [/(?:meu aniversário|meu aniversario|meu nascimento)(?: é| e| foi em)\s+([0-9]{1,2}\s+de\s+[\p{L}]+(?:\s+de\s+[0-9]{2,4})?|[0-9]{1,2}\/[0-9]{1,2}(?:\/[0-9]{2,4})?)/iu, m => `O aniversário dele é ${m[1].trim()}`],
+  [/nasci (?:em|no dia)\s+([0-9]{1,2}\s+de\s+[\p{L}]+(?:\s+de\s+[0-9]{2,4})?|[0-9]{1,2}\/[0-9]{1,2}(?:\/[0-9]{2,4})?)/iu, m => `Ele nasceu em ${m[1].trim()}`],
+  [/minha (esposa|mulher|filha|filho|pai|mãe|mae|irmã|irma|irmão|irmao|sobrinha|sobrinho|neto|neta|chefe|amiga|amigo)(?: se chama| chama| é| e)\s+(?:o\s+|a\s+)?([\p{L}']+(?:\s+[\p{L}']+){0,3})/iu, m => `A ${m[1].toLowerCase()} dele é ${capitalizar(m[2])}`],
+  [/(?:eu )?(?:gosto de|amo|adoro)\s+([\p{L}']+(?:\s+[\p{L}']+){0,4})/iu, m => `Ele gosta de ${m[1]}`],
+  [/(?:eu )?(?:não gosto de|nao gosto de|odeio|detesto)\s+([\p{L}']+(?:\s+[\p{L}']+){0,4})/iu, m => `Ele não gosta de ${m[1]}`],
+  [/tome nota(?:\s+(?:que|dela|disso|do|da)\b)?[:,]?\s+(.{4,140})/iu, m => m[1].trim()]
+];
+
+async function aprenderLocal(texto) {
+  if (!texto || texto.length < 4) return 0;
+  let novos = 0;
+  const conhecidos = new Set(memories.map(m => normalizarTexto(m.text)));
+  for (const [re, monta] of PADROES_APRENDIZADO) {
+    const m = texto.match(re);
+    if (!m) continue;
+    const fato = monta(m);
+    const chave = normalizarTexto(fato);
+    if (!chave || conhecidos.has(chave)) continue;
+    conhecidos.add(chave);
+    await rememberFact(fato);
+    novos++;
+  }
+  return novos;
+}
 
 async function rememberFact(fato) {
   const item = { text: fato, em: new Date().toISOString() };
@@ -867,6 +941,7 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
   lastChatNote = describeLastChat(new Date());
   try { localStorage.setItem(LAST_CHAT_KEY, new Date().toISOString()); } catch (e) { /* private mode */ }
 
+  try { await aprenderLocal(command); } catch (e) { /* aprendizado é best-effort */ }
   history.push({ role: "user", content: command });
   while (history.length > 9) {
     let fim = 1;
@@ -875,9 +950,20 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
   }
 
   try {
+    const daMemoria = respostaLocal(command);
+    if (daMemoria) {
+      history.push({ role: "assistant", content: daMemoria });
+      addMessage("edi", daMemoria);
+      setStatus("Respondi de memória, sem internet.", "speaking");
+      orb.classList.remove("thinking");
+      orb.classList.add("speaking");
+      await speak(daMemoria);
+      return;
+    }
     const reply = await askGroq();
     history.push({ role: "assistant", content: reply });
     addMessage("edi", reply);
+    guardarCache(command, reply);
     await speak(reply);
   } catch (error) {
     history.pop();
@@ -1005,6 +1091,7 @@ async function chamarFuncao(acao, corpo, tipoAceito) {
 
 async function askGroq() {
   await aguardarChaves();
+  respostaVolatil = false;
   for (let hop = 0; hop < 3; hop++) {
     injectDateTime();
     let data = null;
@@ -1071,6 +1158,7 @@ async function askGroq() {
       history.push(message);
       for (const call of message.tool_calls) {
         let result = "{}";
+        if (FERRAMENTAS_Volateis.has(call.function.name)) respostaVolatil = true;
         try {
           const args = JSON.parse(call.function.arguments || "{}");
           if (call.function.name === "get_weather") {
