@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v72";
+const APP_VERSION = "v73";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -868,7 +868,11 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
   try { localStorage.setItem(LAST_CHAT_KEY, new Date().toISOString()); } catch (e) { /* private mode */ }
 
   history.push({ role: "user", content: command });
-  while (history.length > 9) history.splice(1, 2);
+  while (history.length > 9) {
+    let fim = 1;
+    while (fim < history.length && !(history[fim].role === "assistant" && !(history[fim].tool_calls && history[fim].tool_calls.length))) fim++;
+    history.splice(1, Math.min(fim, history.length - 1));
+  }
 
   try {
     const reply = await askGroq();
@@ -1111,7 +1115,7 @@ async function askGroq() {
         } catch (e) {
           result = JSON.stringify({ erro: "Não consegui executar a operação." });
         }
-        history.push({ role: "tool", tool_call_id: call.id, content: result });
+        history.push({ role: "tool", tool_call_id: call.id, name: call.function.name, content: result });
       }
       continue;
     }
