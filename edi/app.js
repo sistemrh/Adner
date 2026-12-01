@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v75";
+const APP_VERSION = "v76";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -950,22 +950,22 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
   }
 
   try {
-    const daMemoria = respostaLocal(command);
-    if (daMemoria) {
-      history.push({ role: "assistant", content: daMemoria });
-      addMessage("edi", daMemoria);
-      setStatus("Respondi de memória, sem internet.", "speaking");
-      orb.classList.remove("thinking");
-      orb.classList.add("speaking");
-      await speak(daMemoria);
-      return;
-    }
     const reply = await askGroq();
     history.push({ role: "assistant", content: reply });
     addMessage("edi", reply);
     guardarCache(command, reply);
     await speak(reply);
   } catch (error) {
+    const daMemoria = respostaLocal(command);
+    if (daMemoria) {
+      history.push({ role: "assistant", content: daMemoria });
+      addMessage("edi", daMemoria);
+      setStatus("Sem internet — respondi de memória.", "speaking");
+      orb.classList.remove("thinking");
+      orb.classList.add("speaking");
+      await speak(daMemoria);
+      return;
+    }
     history.pop();
     const message = error && error.message ? error.message : "Falha de conexão.";
     addMessage("error", message);
