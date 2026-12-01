@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v73";
+const APP_VERSION = "v74";
 const WAKE_WORD = "tiz";
 const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
 
@@ -48,7 +48,7 @@ const SYSTEM_PROMPT = [
   "Você tem uma memória de longo prazo sobre Claudio, listada neste prompt. Use-a naturalmente, sem anunciar que está consultando memória.",
   "Quando Claudio pedir para anotar, tomar nota, guardar ou lembrar de algo, use a ferramenta remember e confirme em uma frase curta.",
   "Quando Claudio pedir para esquecer ou apagar algo, use a ferramenta forget e confirme.",
-  "Para perguntas sobre o tempo, use a ferramenta get_weather. Se não souberem a cidade, pergunte apenas qual cidade.",
+  "Para perguntas sobre o tempo, use a ferramenta get_weather. Se o Claudio não disser a cidade, chame get_weather sem cidade mesmo assim: ela usa a localização atual do celular e nunca pergunte qual cidade antes.",
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
@@ -225,13 +225,13 @@ const TOOLS = [
     type: "function",
     function: {
       name: "get_weather",
-      description: "Obtém o tempo atual e a previsão para hoje e amanhã de uma cidade",
+      description: "Obtém o tempo atual e a previsão para hoje e amanhã; sem cidade, usa a localização atual do celular",
       parameters: {
         type: "object",
         properties: {
-          cidade: { type: "string", description: "Nome da cidade, ex.: São Paulo" }
+          cidade: { type: "string", description: "Nome da cidade, ex.: São Paulo; vazio para a localização atual do celular" }
         },
-        required: ["cidade"]
+        required: []
       }
     }
   },
@@ -1126,17 +1126,40 @@ async function askGroq() {
 }
 
 async function getWeather(cidade) {
-  if (!cidade) return { erro: "Cidade não informada." };
-  const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cidade)}&count=1&language=pt&format=json`;
-  const geoResponse = await fetch(geoUrl);
-  if (!geoResponse.ok) return { erro: "Falha ao buscar a cidade." };
-  const geoData = await geoResponse.json();
-  const place = geoData.results && geoData.results[0];
-  if (!place) return { erro: `Não encontrei a cidade ${cidade}.` };
+  let lat = null, lon = null, nomeLocal = null;
+  if (cidade) {
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cidade)}&count=1&language=pt&format=json`;
+    const geoResponse = await fetch(geoUrl);
+    if (!geoResponse.ok) return { erro: "Falha ao buscar a cidade." };
+    const geoData = await geoResponse.json();
+    const place = geoData.results && geoData.results[0];
+    if (!place) return { erro: `Não encontrei a cidade ${cidade}.` };
+    lat = place.latitude;
+    lon = place.longitude;
+    nomeLocal = `${place.name}${place.admin1 ? ", " + place.admin1 : ""}`;
+  } else {
+    let pos = null;
+    try { pos = await obterCoordenadas(); } catch (e) {
+      if (await pedirPermissaoLocalizacao()) pos = await obterCoordenadas();
+    }
+    if (!pos) pos = await obterPosicaoAtual();
+    if (!pos) return { erro: "Não consegui obter a localização do celular. Pergunte em qual cidade." };
+    lat = pos.lat;
+    lon = pos.lon;
+    nomeLocal = "sua localização";
+    try {
+      const rev = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=pt-BR&lat=${lat}&lon=${lon}`);
+      if (rev.ok) {
+        const end = (await rev.json()).address || {};
+        const c = end.city || end.town || end.village || end.municipality || "";
+        if (c) nomeLocal = `${c}${end.state ? ", " + end.state : ""}`;
+      }
+    } catch (e) { /* mantém "sua localização" */ }
+  }
 
   const params = new URLSearchParams({
-    latitude: place.latitude,
-    longitude: place.longitude,
+    latitude: lat,
+    longitude: lon,
     current: "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
     daily: "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code",
     timezone: "auto",
@@ -1148,7 +1171,7 @@ async function getWeather(cidade) {
 
   const dailyDates = weather.daily.time;
   return {
-    local: `${place.name}${place.admin1 ? ", " + place.admin1 : ""}`,
+    local: nomeLocal,
     atual: {
       temperatura: Math.round(weather.current.temperature_2m),
       sensacao: Math.round(weather.current.apparent_temperature),
