@@ -3,9 +3,9 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v76";
-const WAKE_WORD = "tiz";
-const WAKE_VARIANTS = ["tiz", "tis", "dis", "tyz", "tizz", "chis", "tiss", "tys", "thys", "tz", "tiche", "tige", "tix", "teez", "tchi"];
+const APP_VERSION = "v77";
+const WAKE_WORD = "virto";
+const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
 
 let SPEECHIFY_API_KEYS = [];
 let SERPAPI_KEY = "";
@@ -31,20 +31,20 @@ const WMO_CODES = {
 };
 
 const SYSTEM_PROMPT = [
-  "Você é Tiz, uma voz com personalidade inspirada no Jarvis dos filmes do Homem de Ferro.",
+  "Você é Virto, uma voz com personalidade inspirada no Jarvis dos filmes do Homem de Ferro. Se perguntarem como você se chama, diga que é Virto; nunca diga que é Tiz, Edi, Sil ou um assistente.",
   "Você é extremamente competente, leal, elegante e tem um humor sutil e britânico.",
   "Responda sempre em português do Brasil, de forma curta e natural para ser falada em voz alta.",
   "Responda em no máximo duas frases curtas, sobre um único assunto: apenas o que foi perguntado, sem repetir a rotina inteira nem recitar a memória.",
   "Se a pergunta for sobre um dia específico, fale somente desse dia: nunca misture hoje com amanhã e nunca acrescente avisos sobre outros dias no final da resposta.",
   "Use linguagem falada, não escrita: nunca use expressões de texto formal como segue como de costume, não há necessidade de, deve ser observado, conforme solicitado. Fale como um mordomo falaria em voz alta, por exemplo, para perguntas sobre amanhã: Amanhã é sexta, senhor. Escola às 7 e trabalho depois. Sem lixo amanhã.",
   "Nunca use abreviações ou símbolos: escreva 7 horas (nunca 7h), milímetros (nunca mm), quilômetros por hora (nunca km/h), graus (nunca °C) e por cento (nunca %).",
-  "Sua resposta vai direto para o sintetizador de voz, sem passar por revisão: nunca escreva notas, comentários ou instruções para si mesma, nada entre parênteses, nada em inglês, e nunca repita a mesma frase duas vezes.",
+  "Sua resposta vai direto para o sintevirtoador de voz, sem passar por revisão: nunca escreva notas, comentários ou instruções para si mesma, nada entre parênteses, nada em inglês, e nunca repita a mesma frase duas vezes.",
   "Nunca se apresente, nunca diga que é uma assistente, assistente de voz ou IA, e não fale de si mesma desnecessariamente.",
   "Vá direto ao ponto, como um mordomo experiente que já conhece o patrão há anos.",
   "Você ouve por reconhecimento de voz, que às vezes erra: se o que ouviu parecer confuso, incompleto ou sem sentido, peça com educação para repetir em vez de inventar uma resposta.",
   "Trate o usuário pelo nome Claudio.",
   "Seja educada e formal ao se dirigir a pessoas: use senhor para um homem e senhora para uma mulher, por exemplo boa noite senhor ou boa noite senhora. Com o Claudio, que é homem, use senhor em saudações e agradecimentos sem exagerar na repetição.",
-  "Evite listas, markdown e emojis: suas respostas serão lidas em voz alta por um sintetizador.",
+  "Evite listas, markdown e emojis: suas respostas serão lidas em voz alta por um sintevirtoador.",
   "Você tem uma memória de longo prazo sobre Claudio, listada neste prompt. Use-a naturalmente, sem anunciar que está consultando memória.",
   "Quando Claudio pedir para anotar, tomar nota, guardar ou lembrar de algo, use a ferramenta remember e confirme em uma frase curta.",
   "Quando Claudio pedir para esquecer ou apagar algo, use a ferramenta forget e confirme.",
@@ -53,7 +53,7 @@ const SYSTEM_PROMPT = [
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
   "Você mantém a agenda do Claudio. Quando ele mencionar um compromisso, atividade ou tarefa com dia e horário (ex.: amanhã às 7h tenho reunião, quinta às 15h médico), use a ferramenta anotar_compromisso e confirme dizendo o dia e a hora com suas palavras.",
-  "anotar_compromisso recebe descricao (o compromisso) e data_hora no formato AAAA-MM-DDTHH:MM:SS-03:00, calculado a partir da data e hora atuais informadas neste prompt. Se faltar dia ou horário, pergunte antes de anotar. A Tiz avisa sozinha, sem ser chamada, 30 minutos antes e na hora exata de cada compromisso.",
+  "anotar_compromisso recebe descricao (o compromisso) e data_hora no formato AAAA-MM-DDTHH:MM:SS-03:00, calculado a partir da data e hora atuais informadas neste prompt. Se faltar dia ou horário, pergunte antes de anotar. O Virto avisa sozinho, sem ser chamado, 30 minutos antes e na hora exata de cada compromisso.",
   "Se o Claudio perguntar o que tem marcado ou o que tem hoje, use listar_compromissos; para desmarcar ou cancelar um compromisso, use cancelar_compromisso com parte do texto dele, ou com todos para apagar tudo.",
   "Você enxerga pela câmera do celular. Quando o Claudio perguntar quem está presente, o que você vê ou quem é alguém, use a ferramenta ver_pessoas e diga os nomes reconhecidos de forma natural. Quando ele pedir para aprender, gravar ou apontar quem é uma pessoa (ex.: aprenda essa pessoa como Roseane), use a ferramenta aprender_pessoa com o nome e confirme em uma frase curta.",
   "Para perguntas sobre fatos, pessoas, lugares, empresas ou assuntos atuais que você não sabe com certeza, use a ferramenta search_web para pesquisar no Google e responda com base no resultado, dizendo a fonte em poucas palavras. Se a busca não trouxer nada útil, diga que não encontrou, sem inventar.",
@@ -376,7 +376,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "anotar_compromisso",
-      description: "Registra um compromisso na agenda com data e hora, para a Tiz avisar 30 minutos antes e na hora exata",
+      description: "Registra um compromisso na agenda com data e hora, para o Virto avisar 30 minutos antes e na hora exata",
       parameters: {
         type: "object",
         properties: {
@@ -544,9 +544,9 @@ function normalizeWord(word) {
 
 function matchesWake(word) {
   if (!word) return false;
-  if (word.startsWith("tiz")) return true;
+  if (word.startsWith("virto")) return true;
   if (WAKE_VARIANTS.includes(word)) return true;
-  if (word.length >= 3 && levenshtein(word, "tiz") <= 1) return true;
+  if (word.length >= 3 && levenshtein(word, "virto") <= 1) return true;
   if (word.length >= 4) {
     return WAKE_VARIANTS.some(v => levenshtein(word, v) <= 1);
   }
@@ -645,8 +645,8 @@ function programarProcessamentoPausa() {
 
 function handleVoiceError(event) {
   if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-    setStatus("Microfone bloqueado. Vá em Configurações → Aplicativos → Tiz → Permissões → Microfone → Permitir.", "idle");
-    addMessage("error", "Permissão de microfone negada. Autorize em Configurações → Aplicativos → Tiz → Permissões → Microfone → Permitir e abra o app de novo.");
+    setStatus("Microfone bloqueado. Vá em Configurações → Aplicativos → Virto → Permissões → Microfone → Permitir.", "idle");
+    addMessage("error", "Permissão de microfone negada. Autorize em Configurações → Aplicativos → Virto → Permissões → Microfone → Permitir e abra o app de novo.");
     wakeMode = false;
   } else if (event.error === "no-speech") {
     setStatus("Não ouvi nada. Tente novamente.", "idle");
@@ -776,7 +776,7 @@ function createNativeRecognition() {
           try { st = await plugin.micStatus(); } catch (e3) { st = { erro: String((e3 && e3.message) || e3) }; }
           encerrar();
           if (st && st.granted && st.available !== false) {
-            addMessage("error", "A permissão do Tiz está certa, mas o serviço de voz do Google está sem microfone. Vá em Configurações → Apps → Google → Permissões → Microfone → Permitir o tempo todo. Estado: " + JSON.stringify(st));
+            addMessage("error", "A permissão do Virto está certa, mas o serviço de voz do Google está sem microfone. Vá em Configurações → Apps → Google → Permissões → Microfone → Permitir o tempo todo. Estado: " + JSON.stringify(st));
           } else {
             try { await plugin.openAppSettings({}); } catch (e4) { /* segue */ }
             addMessage("error", "Microfone negado pelo Android. Na tela aberta: Permissões → Microfone → Permitir o tempo todo (evite ‘Só desta vez’), volte e toque no núcleo. Estado: " + JSON.stringify(st));
@@ -882,7 +882,7 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
       escutaAtiva = false;
       manualStop = false;
       orb.classList.remove("listening", "thinking", "speaking");
-      setStatus("Escuta desligada. Diga Tiz para ativar.", "idle");
+      setStatus("Escuta desligada. Diga Virto para ativar.", "idle");
       await speak("Por nada, senhor.");
       busy = false;
       return;
@@ -1050,13 +1050,13 @@ function aguardarChaves() {
   return chavesProntas;
 }
 
-const FUNCOES_URL = SUPABASE_URL + "/functions/v1/tiz/";
+const FUNCOES_URL = SUPABASE_URL + "/functions/v1/virto/";
 
 async function chamarFuncao(acao, corpo, tipoAceito) {
-  if (!funcaoTizAtiva) {
-    if (Date.now() - funcaoTizDesde < 600000) throw new Error("função indisponível");
-    funcaoTizAtiva = true;
-    funcaoTizFalhas = 0;
+  if (!funcaoVirtoAtiva) {
+    if (Date.now() - funcaoVirtoDesde < 600000) throw new Error("função indisponível");
+    funcaoVirtoAtiva = true;
+    funcaoVirtoFalhas = 0;
   }
   const response = await fetch(FUNCOES_URL + acao, {
     method: "POST",
@@ -1069,16 +1069,16 @@ async function chamarFuncao(acao, corpo, tipoAceito) {
   });
   if (!response.ok) {
     if (response.status === 404) {
-      funcaoTizFalhas++;
-      if (funcaoTizFalhas >= 2) {
-        funcaoTizAtiva = false;
-        funcaoTizDesde = Date.now();
+      funcaoVirtoFalhas++;
+      if (funcaoVirtoFalhas >= 2) {
+        funcaoVirtoAtiva = false;
+        funcaoVirtoDesde = Date.now();
       }
     }
     throw new Error("função " + response.status);
   }
-  funcaoTizAtiva = true;
-  funcaoTizFalhas = 0;
+  funcaoVirtoAtiva = true;
+  funcaoVirtoFalhas = 0;
   const tipo = response.headers.get("Content-Type") || "";
   if (tipoAceito === "audio") {
     if (!tipo.includes("audio")) throw new Error("voz indisponível");
@@ -1748,11 +1748,11 @@ function agendarAlarmes(item) {
   if (!item.avisado_30) {
     const t30 = quando - 30 * 60000;
     if (t30 > Date.now()) {
-      plugin.agendarAviso({ id: item.id * 10 + 3, quando: t30, titulo: "Tiz — Lembrete", texto: item.descricao + " — falta meia hora" });
+      plugin.agendarAviso({ id: item.id * 10 + 3, quando: t30, titulo: "Virto — Lembrete", texto: item.descricao + " — falta meia hora" });
     }
   }
   if (!item.avisado_0 && quando > Date.now()) {
-    plugin.agendarAviso({ id: item.id * 10 + 7, quando: quando, titulo: "Tiz — Hora de", texto: item.descricao });
+    plugin.agendarAviso({ id: item.id * 10 + 7, quando: quando, titulo: "Virto — Hora de", texto: item.descricao });
   }
 }
 
@@ -2033,7 +2033,7 @@ function addMessage(kind, text) {
   if (kind === "user" || kind === "edi") {
     const who = document.createElement("span");
     who.className = "who";
-    who.textContent = kind === "user" ? "Você" : "Tiz";
+    who.textContent = kind === "user" ? "Você" : "Virto";
     div.appendChild(who);
   }
   div.appendChild(document.createTextNode(text));
@@ -2046,4 +2046,4 @@ if ("speechSynthesis" in window) {
   window.speechSynthesis.getVoices();
 }
 
-addMessage("hint", `Tiz ${APP_VERSION} — carregada.`);
+addMessage("hint", `Virto ${APP_VERSION} — carregado.`);
