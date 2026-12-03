@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v77";
+const APP_VERSION = "v78";
 const WAKE_WORD = "virto";
 const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
 
@@ -60,6 +60,8 @@ const SYSTEM_PROMPT = [
   "Para perguntas sobre rota, distância ou tempo de viagem até um lugar, use a ferramenta get_route: informe a distância em quilômetros e o tempo estimado de carro em linguagem falada, mencionando o atraso de trânsito quando houver; use abrir=true somente quando o Claudio pedir para abrir ou traçar no GPS.",
   "Quando o Claudio perguntar sobre trânsito, engarrafamento ou como está o caminho, use a ferramenta transito para verificar o trânsito ao vivo perto dele e resuma em uma frase natural.",
   "Para notícias, use a ferramenta get_news e faça um resumo falado das principais: agrupe os assuntos mais relevantes em poucas frases naturais, sem listar uma por uma, e cite a fonte quando fizer sentido.",
+  "Você monitora o aparelho do Claudio. Quando ele perguntar sobre bateria, internet ou como está o celular, use a ferramenta telemetria e informe de forma natural. Você mesmo avisa sozinho quando a bateria fica abaixo de 20 por cento.",
+  "Quando o Claudio pedir Modo Foco, modo foco, não perturbe ou protocolo de segurança, use a ferramenta modo_foco com ativo=true e confirme que os avisos estão silenciados. Quando ele disser que pode voltar ao normal, pedir para desativar ou sair do modo foco, use com ativo=false.",
   "Você sabe a data e a hora atuais porque elas são informadas neste prompt. Use-as sem hesitar."
 ].join(" ");
 
@@ -215,6 +217,58 @@ async function aprenderLocal(texto) {
     novos++;
   }
   return novos;
+}
+
+// ===== Telemetria (bateria e rede) =====
+let ultimoAvisoBateria = 0;
+
+async function obterTelemetria() {
+  const dados = { rede: navigator.onLine ? "online" : "offline" };
+  try {
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (conn) {
+      if (conn.effectiveType) dados.tipo_conexao = conn.effectiveType;
+      if (conn.downlink) dados.velocidade_mbps = conn.downlink;
+    }
+  } catch (e) { /* opcional */ }
+  try {
+    if (navigator.getBattery) {
+      const b = await navigator.getBattery();
+      dados.bateria_pct = Math.round(b.level * 100);
+      dados.carregando = !!b.charging;
+    }
+  } catch (e) { dados.bateria_pct = null; }
+  return dados;
+}
+
+async function vigiarBateria() {
+  try {
+    const dados = await obterTelemetria();
+    if (dados.bateria_pct == null || dados.carregando) return;
+    const nivel = dados.bateria_pct;
+    const limite = nivel <= 10 ? 10 : (nivel <= 20 ? 20 : 0);
+    if (!limite) return;
+    if (Date.now() - ultimoAvisoBateria < 25 * 60000) return;
+    ultimoAvisoBateria = Date.now();
+    escutaAtiva = true;
+    await speak(`Senhor, atenção: a bateria está em ${nivel} por cento e não está carregando.`);
+  } catch (e) { /* silencioso */ }
+}
+setInterval(vigiarBateria, 180000);
+
+// ===== Modo Foco (rotina em lote) =====
+let modoFoco = false;
+try { modoFoco = localStorage.getItem("sil-modo-foco") === "1"; } catch (e) { modoFoco = false; }
+
+function setModoFoco(ativo) {
+  modoFoco = !!ativo;
+  try { localStorage.setItem("sil-modo-foco", modoFoco ? "1" : "0"); } catch (e) { /* cheio */ }
+}
+
+async function aplicarModoFoco(ativo) {
+  setModoFoco(ativo);
+  try { await sincronizarAlarmes(); } catch (e) { /* segue */ }
+  return { modo_foco: modoFoco, efeito: modoFoco ? "Avisos da agenda silenciados e alarmes nativos cancelados; a bateria continua sendo monitorada." : "Avisos da agenda e alarmes nativos reativados." };
 }
 
 async function rememberFact(fato) {
@@ -478,6 +532,32 @@ const TOOLS = [
           consulta: { type: "string", description: "Palavras-chave do que deve ser apagado" }
         },
         required: ["consulta"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "telemetria",
+      description: "Lê o estado do aparelho: nível da bateria, se está carregando, conexão de internet e velocidade",
+      parameters: {
+        type: "object",
+        properties: {},
+        required: []
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "modo_foco",
+      description: "Ativa ou desativa o Modo Foco: silencia os avisos da agenda e cancela os alarmes nativos para não interromper; ao desativar, tudo volta",
+      parameters: {
+        type: "object",
+        properties: {
+          ativo: { type: "boolean", description: "True para ativar o Modo Foco, false para desativar" }
+        },
+        required: ["ativo"]
       }
     }
   }
@@ -983,6 +1063,17 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
   }
 }
 
+function memoriasRelevantes(comando, limite = 14) {
+  if (memories.length <= limite + 5) return memories;
+  const pontuadas = memories.map((m, i) => {
+    const relevancia = similaridade(comando, m.text);
+    const recencia = Math.max(0, 1 - (memories.length - 1 - i) / memories.length) * 0.2;
+    return { m: m, nota: relevancia + recencia };
+  }).sort((a, b) => b.nota - a.nota);
+  const escolhidas = new Set(pontuadas.slice(0, limite).map(p => p.m));
+  return memories.filter(m => escolhidas.has(m));
+}
+
 function injectDateTime() {
   const now = new Date();
   const formatted = now.toLocaleString("pt-BR", {
@@ -994,16 +1085,22 @@ function injectDateTime() {
     minute: "2-digit",
     timeZone: "America/Sao_Paulo"
   });
+  let comando = "";
+  for (let i = history.length - 1; i >= 1; i--) {
+    if (history[i].role === "user") { comando = history[i].content || ""; break; }
+  }
   let context = SYSTEM_PROMPT + `\n\nData e hora atuais: ${formatted} (horário de Brasília).`;
   if (lastChatNote) context += "\n\n" + lastChatNote;
   if (memories.length) {
-    context += "\n\nMemórias de longo prazo sobre Claudio:\n" + memories.map(m => {
+    const relevantes = memoriasRelevantes(comando);
+    context += "\n\nMemórias de longo prazo sobre Claudio:" + (relevantes.length < memories.length ? ` (as ${relevantes.length} mais relevantes de ${memories.length})` : "") + "\n" + relevantes.map(m => {
       const quando = m.em ? new Date(m.em).toLocaleDateString("pt-BR") : "";
       return `- ${quando ? "(" + quando + ") " : ""}${m.text}`;
     }).join("\n");
   } else {
     context += "\n\nA memória de longo prazo está vazia.";
   }
+  if (modoFoco) context += "\n\nO MODO FOCO está ativo: os avisos da agenda estão silenciados.";
   history[0] = { role: "system", content: context };
 }
 
@@ -1195,6 +1292,10 @@ async function askGroq() {
             } else {
               result = JSON.stringify({ ok: false, erro: "Fato vazio." });
             }
+          } else if (call.function.name === "telemetria") {
+            result = JSON.stringify(await obterTelemetria());
+          } else if (call.function.name === "modo_foco") {
+            result = JSON.stringify(await aplicarModoFoco(!!args.ativo));
           } else if (call.function.name === "forget") {
             const terms = (args.consulta || "").toLowerCase().split(/\s+/).filter(t => t.length > 2);
             const removidas = await forgetFacts(terms);
@@ -1767,7 +1868,7 @@ async function sincronizarAlarmes() {
   const itens = await carregarAgenda(false);
   for (const item of itens) {
     const quando = new Date(item.quando).getTime();
-    if (Number.isNaN(quando) || quando + 30 * 60000 < Date.now()) {
+    if (Number.isNaN(quando) || quando + 30 * 60000 < Date.now() || modoFoco) {
       cancelarAlarmes(item);
       continue;
     }
@@ -1820,6 +1921,7 @@ async function cancelarCompromisso(consulta) {
 }
 
 async function verificarAgenda() {
+  if (modoFoco) return;
   const itens = await carregarAgenda(false);
   const agora = Date.now();
   for (const item of itens) {
