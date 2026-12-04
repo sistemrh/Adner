@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v82";
+const APP_VERSION = "v83";
 const WAKE_WORD = "virto";
 const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
 
@@ -299,7 +299,7 @@ async function obterTelemetria() {
 // ===== Painel de informações na mesma tela =====
 let painelTimer = null;
 
-function mostrarPainel(titulo, itens) {
+function mostrarPainel(titulo, itens, mapaUrl) {
   try {
     const painel = document.getElementById("painel");
     if (!painel || !itens || !itens.length) return;
@@ -308,6 +308,15 @@ function mostrarPainel(titulo, itens) {
     t.className = "p-titulo";
     t.textContent = titulo;
     painel.appendChild(t);
+    if (mapaUrl) {
+      const moldura = document.createElement("iframe");
+      moldura.className = "p-mapa";
+      moldura.src = mapaUrl;
+      moldura.loading = "lazy";
+      moldura.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
+      moldura.setAttribute("title", "Mapa");
+      painel.appendChild(moldura);
+    }
     for (const item of itens.slice(0, 8)) {
       const div = document.createElement("div");
       div.className = "p-item";
@@ -347,7 +356,7 @@ function painelDeFerramenta(nome, dados) {
         { chave: "tempo", texto: dados.duracao_min + " minutos" + (dados.transito_min ? " (mais " + dados.transito_min + " de trânsito)" : "") }
       ];
       if (dados.link_gps) itens.push({ chave: "gps", texto: "Toque para abrir a rota no GPS", link: dados.link_gps });
-      mostrarPainel("Rota calculada", itens);
+      mostrarPainel("Rota calculada", itens, dados.mapa_embed);
     } else if (nome === "search_web" && Array.isArray(dados.resultados)) {
       mostrarPainel("Busca: " + (dados.consulta || ""), dados.resultados.map(r => ({ texto: r.titulo + (r.resumo ? " — " + r.resumo : ""), link: r.link })));
     } else if (nome === "get_news" && Array.isArray(dados.noticias)) {
@@ -366,7 +375,12 @@ function painelDeFerramenta(nome, dados) {
       mostrarPainel("Trânsito ao vivo: " + (dados.perto_de || ""), itens);
     } else if (nome === "onde_estou" && (dados.rua || dados.cidade)) {
       const endereco = [dados.rua, dados.bairro, dados.cidade, dados.estado].filter(Boolean).join(", ");
-      mostrarPainel("Localização atual", [{ texto: endereco, link: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(endereco) }]);
+      const itens = [{ texto: endereco, link: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(endereco) }];
+      let mapaUrl = null;
+      if (dados.lat && dados.lon) {
+        mapaUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${dados.lon - 0.006},${dados.lat - 0.004},${dados.lon + 0.006},${dados.lat + 0.004}&layer=mapnik&marker=${dados.lat},${dados.lon}`;
+      }
+      mostrarPainel("Localização atual", itens, mapaUrl);
     } else if (nome === "listar_compromissos" && Array.isArray(dados.compromissos)) {
       mostrarPainel("Compromissos", dados.compromissos.map(c => ({ chave: c.quando, texto: c.descricao })));
     } else if (nome === "get_messages" && Array.isArray(dados.mensagens)) {
@@ -1682,7 +1696,7 @@ async function ondeEstou() {
     const cidade = end.city || end.town || end.village || end.municipality || "";
     const estado = end.state || "";
     if (!rua && !bairro && !cidade) return { aviso: "Não consegui identificar o lugar com precisão." };
-    return { rua: rua, bairro: bairro, cidade: cidade, estado: estado };
+    return { rua: rua, bairro: bairro, cidade: cidade, estado: estado, lat: pos.lat, lon: pos.lon };
   } catch (e) {
     return { erro: (e && e.message) || "Falha ao obter a localização." };
   }
@@ -1777,7 +1791,8 @@ async function getRoute(destino, origem, abrir) {
       distancia_km: Math.round(distancia / 100) / 10,
       duracao_min: Math.round(duracao / 60),
       abriu_gps: !!abrir,
-      link_gps: mapa
+      link_gps: mapa,
+      mapa_embed: `https://maps.google.com/maps?saddr=${partida.lat},${partida.lon}&daddr=${chegada.lat},${chegada.lon}&output=embed`
     };
     if (atraso > 60) resultado.transito_min = Math.round(atraso / 60);
     return resultado;
