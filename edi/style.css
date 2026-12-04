@@ -296,11 +296,12 @@ h1 {
 
 .msg {
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: 2px;
   font-size: 0.92rem;
   line-height: 1.45;
   max-width: 88%;
   word-wrap: break-word;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
 }
 .msg.user {
   align-self: flex-end;
@@ -336,6 +337,60 @@ h1 {
   text-transform: uppercase;
   color: var(--muted);
   margin-bottom: 4px;
+  font-family: ui-monospace, "Cascadia Mono", "Roboto Mono", monospace;
+}
+
+/* ===== Anel de bateria (telemetria no visual) ===== */
+.battery-ring {
+  position: absolute;
+  inset: 24%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 180deg,
+    var(--bateria-cor, rgba(0, 229, 255, 0.8)) 0deg var(--bateria-arco, 0deg),
+    rgba(0, 229, 255, 0.08) var(--bateria-arco, 0deg) 360deg
+  );
+  mask: radial-gradient(circle, transparent 70%, #000 71%, #000 74%, transparent 74.5%);
+  -webkit-mask: radial-gradient(circle, transparent 70%, #000 71%, #000 74%, transparent 74.5%);
+  filter: drop-shadow(0 0 5px rgba(0, 229, 255, 0.35));
+  opacity: 0;
+  transition: opacity 1s ease, background 0.8s ease;
+}
+.battery-ring.visivel { opacity: 0.9; }
+
+.battery-pct {
+  position: absolute;
+  bottom: 4%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: ui-monospace, "Cascadia Mono", "Roboto Mono", monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 1s ease;
+  pointer-events: none;
+}
+.battery-pct.visivel { opacity: 0.75; }
+
+/* ===== Cantos HUD (moldura de canto estilo J.A.R.V.I.S.) ===== */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 10px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 0 0 / 26px 1px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 0 0 / 1px 26px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 100% 0 / 26px 1px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 100% 0 / 1px 26px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 0 100% / 26px 1px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 0 100% / 1px 26px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 100% 100% / 26px 1px,
+    linear-gradient(var(--cyan-faint), var(--cyan-faint)) 100% 100% / 1px 26px;
+  background-repeat: no-repeat;
+  z-index: 5;
 }
 
 #camera-view {

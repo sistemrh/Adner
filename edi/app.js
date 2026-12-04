@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v80";
+const APP_VERSION = "v81";
 const WAKE_WORD = "virto";
 const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
 
@@ -296,9 +296,25 @@ async function obterTelemetria() {
   return dados;
 }
 
+function atualizarAnelBateria(dados) {
+  try {
+    const anel = document.getElementById("battery-ring");
+    const rotulo = document.getElementById("battery-pct");
+    if (!anel || !rotulo || !dados || dados.bateria_pct == null) return;
+    const pct = Math.max(0, Math.min(100, dados.bateria_pct));
+    const cor = dados.carregando ? "rgba(0, 229, 255, 0.85)" : (pct <= 20 ? "rgba(255, 179, 71, 0.85)" : (pct <= 10 ? "rgba(255, 107, 107, 0.85)" : "rgba(0, 229, 255, 0.8)"));
+    anel.style.setProperty("--bateria-arco", Math.round(pct * 3.6) + "deg");
+    anel.style.setProperty("--bateria-cor", cor);
+    anel.classList.add("visivel");
+    rotulo.textContent = (dados.carregando ? "⚡ " : "") + pct + "%";
+    rotulo.classList.add("visivel");
+  } catch (e) { /* visual é opcional */ }
+}
+
 async function vigiarBateria() {
   try {
     const dados = await obterTelemetria();
+    atualizarAnelBateria(dados);
     if (dados.bateria_pct == null || dados.carregando) return;
     const nivel = dados.bateria_pct;
     const limite = nivel <= 10 ? 10 : (nivel <= 20 ? 20 : 0);
@@ -310,6 +326,7 @@ async function vigiarBateria() {
   } catch (e) { /* silencioso */ }
 }
 setInterval(vigiarBateria, 180000);
+obterTelemetria().then(atualizarAnelBateria).catch(() => { });
 
 // ===== Modo Foco (rotina em lote) =====
 let modoFoco = false;
@@ -1364,7 +1381,9 @@ async function askGroq() {
           } else if (call.function.name === "ver_imagem") {
             result = JSON.stringify(await analisarImagem((args.pergunta || "").trim()));
           } else if (call.function.name === "telemetria") {
-            result = JSON.stringify(await obterTelemetria());
+            const telemetria = await obterTelemetria();
+            atualizarAnelBateria(telemetria);
+            result = JSON.stringify(telemetria);
           } else if (call.function.name === "modo_foco") {
             result = JSON.stringify(await aplicarModoFoco(!!args.ativo));
           } else if (call.function.name === "forget") {
