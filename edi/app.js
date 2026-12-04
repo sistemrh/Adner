@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v84";
+const APP_VERSION = "v85";
 const WAKE_WORD = "raider";
 const WAKE_VARIANTS = ["raider", "reider", "rader", "raiderr", "reiderr", "raderr", "raide", "haider", "raidr", "rayder", "raidou", "rraider"];
 
@@ -2323,8 +2323,7 @@ function setStatus(text, state) {
 
 function addMessage(kind, text) {
   if (kind === "error") {
-    const log = document.getElementById("log");
-    if (log) log.style.display = "block";
+    mostrarPainel("Atenção", [{ texto: text }]);
   }
   const div = document.createElement("div");
   div.className = "msg " + kind;
