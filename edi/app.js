@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v78";
+const APP_VERSION = "v79";
 const WAKE_WORD = "virto";
 const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
 
@@ -60,6 +60,7 @@ const SYSTEM_PROMPT = [
   "Para perguntas sobre rota, distância ou tempo de viagem até um lugar, use a ferramenta get_route: informe a distância em quilômetros e o tempo estimado de carro em linguagem falada, mencionando o atraso de trânsito quando houver; use abrir=true somente quando o Claudio pedir para abrir ou traçar no GPS.",
   "Quando o Claudio perguntar sobre trânsito, engarrafamento ou como está o caminho, use a ferramenta transito para verificar o trânsito ao vivo perto dele e resuma em uma frase natural.",
   "Para notícias, use a ferramenta get_news e faça um resumo falado das principais: agrupe os assuntos mais relevantes em poucas frases naturais, sem listar uma por uma, e cite a fonte quando fizer sentido.",
+  "Você enxerga o que está na frente da câmera. Quando o Claudio pedir para você olhar, ver, ler um papel, documento ou etiqueta, ou dizer o que ele está mostrando (ex.: o que é isso, leia isso), use a ferramenta ver_imagem: ela tira a foto na hora e você responde com base nela. Se ele mostrar um documento, leia o conteúdo essencial em voz alta.",
   "Você monitora o aparelho do Claudio. Quando ele perguntar sobre bateria, internet ou como está o celular, use a ferramenta telemetria e informe de forma natural. Você mesmo avisa sozinho quando a bateria fica abaixo de 20 por cento.",
   "Quando o Claudio pedir Modo Foco, modo foco, não perturbe ou protocolo de segurança, use a ferramenta modo_foco com ativo=true e confirme que os avisos estão silenciados. Quando ele disser que pode voltar ao normal, pedir para desativar ou sair do modo foco, use com ativo=false.",
   "Você sabe a data e a hora atuais porque elas são informadas neste prompt. Use-as sem hesitar."
@@ -150,7 +151,7 @@ const CACHE_KEY = "sil-qa-cache";
 let qaCache = [];
 try { qaCache = JSON.parse(localStorage.getItem(CACHE_KEY)) || []; } catch (e) { qaCache = []; }
 let respostaVolatil = false;
-const FERRAMENTAS_Volateis = new Set(["get_weather", "get_news", "search_web", "transito", "get_route", "onde_estou", "get_messages", "ver_pessoas"]);
+const FERRAMENTAS_Volateis = new Set(["get_weather", "get_news", "search_web", "transito", "get_route", "onde_estou", "get_messages", "ver_pessoas", "ver_imagem"]);
 
 function normalizarTexto(t) {
   return (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
@@ -217,6 +218,59 @@ async function aprenderLocal(texto) {
     novos++;
   }
   return novos;
+}
+
+// ===== Visão por foto (analisar o que a câmera vê) =====
+const VISION_MODEL = "pixtral-12b-2409";
+
+async function analisarImagem(pergunta) {
+  let stream = null;
+  try {
+    await aguardarChaves();
+    stream = await abrirCamera();
+    const video = document.getElementById("camera-view");
+    await new Promise(r => setTimeout(r, 1800));
+    if (!video || !video.videoWidth) return { erro: "A câmera não abriu direito, senhor." };
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = Math.max(240, Math.round(video.videoHeight / video.videoWidth * 640)) || 480;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+    let texto = null, erro = "sem provedor";
+    for (const provedor of LLM_PROVIDERS) {
+      if (provedor.nome.indexOf("Mistral") === -1) continue;
+      try {
+        const response = await fetch(provedor.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + provedor.key },
+          body: JSON.stringify({
+            model: VISION_MODEL,
+            messages: [{ role: "user", content: [
+              { type: "text", text: pergunta || "Descreva de forma clara e objetiva o que você vê nesta imagem." },
+              { type: "image_url", image_url: { url: dataUrl } }
+            ] }],
+            max_tokens: 300
+          })
+        });
+        if (response.ok) {
+          const d = await response.json();
+          texto = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+          break;
+        }
+        erro = response.status + " " + response.statusText;
+        try { const det = await response.json(); if (det.message) erro = det.message; } catch (e) { /* segue */ }
+      } catch (e) { erro = (e && e.message) || erro; }
+    }
+    if (texto) return { descricao: texto.trim() };
+    if (erro.indexOf("402") !== -1 || erro.indexOf("subscription") !== -1 || erro.indexOf("budget") !== -1) {
+      return { erro: "A visão ainda não está ativada: falta ativar o plano gratuito do Mistral em console.mistral.ai." };
+    }
+    return { erro: "Não consegui analisar a imagem agora (" + erro + ")." };
+  } catch (e) {
+    return { erro: (e && e.message) || "Falha ao usar a câmera." };
+  } finally {
+    try { fecharCamera(stream); } catch (e) { /* já fechada */ }
+  }
 }
 
 // ===== Telemetria (bateria e rede) =====
@@ -532,6 +586,20 @@ const TOOLS = [
           consulta: { type: "string", description: "Palavras-chave do que deve ser apagado" }
         },
         required: ["consulta"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "ver_imagem",
+      description: "Tira uma foto pela câmera na hora e analisa o que está sendo mostrado; lê documentos, papéis e textos fotográfados e descreve objetos, pessoas e lugares. Use quando o Claudio pedir para olhar, ver, ler ou analisar algo pela câmera",
+      parameters: {
+        type: "object",
+        properties: {
+          pergunta: { type: "string", description: "O que procurar ou fazer com a imagem; vazio para descrever tudo" }
+        },
+        required: []
       }
     }
   },
@@ -1292,6 +1360,8 @@ async function askGroq() {
             } else {
               result = JSON.stringify({ ok: false, erro: "Fato vazio." });
             }
+          } else if (call.function.name === "ver_imagem") {
+            result = JSON.stringify(await analisarImagem((args.pergunta || "").trim()));
           } else if (call.function.name === "telemetria") {
             result = JSON.stringify(await obterTelemetria());
           } else if (call.function.name === "modo_foco") {
