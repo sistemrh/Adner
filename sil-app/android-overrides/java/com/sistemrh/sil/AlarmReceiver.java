@@ -18,7 +18,7 @@ public class AlarmReceiver extends BroadcastReceiver {
       String titulo = intent.getStringExtra("titulo");
       String texto = intent.getStringExtra("texto");
       int id = intent.getIntExtra("id", 0);
-      if (titulo == null) titulo = "Virto";
+      if (titulo == null) titulo = "Raider";
       if (texto == null) texto = "";
 
       NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);

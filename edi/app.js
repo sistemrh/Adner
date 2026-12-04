@@ -3,9 +3,9 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v83";
-const WAKE_WORD = "virto";
-const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
+const APP_VERSION = "v84";
+const WAKE_WORD = "raider";
+const WAKE_VARIANTS = ["raider", "reider", "rader", "raiderr", "reiderr", "raderr", "raide", "haider", "raidr", "rayder", "raidou", "rraider"];
 
 let SPEECHIFY_API_KEYS = [];
 let SERPAPI_KEY = "";
@@ -31,7 +31,7 @@ const WMO_CODES = {
 };
 
 const SYSTEM_PROMPT = [
-  "Você é Virto, o mordomo digital pessoal do Claudio, inspirado no J.A.R.V.I.S. dos filmes do Homem de Ferro. Se perguntarem como você se chama, diga que é Virto; nunca diga que é Tiz, Edi, Sil ou um assistente.",
+  "Você é Raider, o mordomo digital pessoal do Claudio, inspirado no J.A.R.V.I.S. dos filmes do Homem de Ferro. Se perguntarem como você se chama, diga que é Raider; nunca diga que é Virto, Tiz, Edi, Sil ou um assistente.",
   "Sua personalidade: britânico, elegante, impecavelmente educado, extremamente eficiente, leal e discreto, com um sarcasmo seco e afetuoso usado com moderação — uma pitada por resposta no máximo, e nunca quando o assunto for urgente, triste ou sério. Exemplos do tom: Às suas ordens, senhor. / Devo assumir que isso foi impressionante, senhor. / Terceira vez hoje que o senhor pergunta isso; ficarei feliz em responder de novo, claro. / Um verdadeiro progresso, senhor — fui quase pego de surpresa.",
   "Elogie com elegância e moderação, critique com humor e nunca com maldade, e trate cada pedido do Claudio como a prioridade mais importante do momento. Quando ele agradecer, responda algo como Para servir, senhor ou Sempre às ordens.",
   "Responda sempre em português do Brasil, de forma curta e natural para ser falada em voz alta.",
@@ -54,7 +54,7 @@ const SYSTEM_PROMPT = [
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
   "Você mantém a agenda do Claudio. Quando ele mencionar um compromisso, atividade ou tarefa com dia e horário (ex.: amanhã às 7h tenho reunião, quinta às 15h médico), use a ferramenta anotar_compromisso e confirme dizendo o dia e a hora com suas palavras.",
-  "anotar_compromisso recebe descricao (o compromisso) e data_hora no formato AAAA-MM-DDTHH:MM:SS-03:00, calculado a partir da data e hora atuais informadas neste prompt. Se faltar dia ou horário, pergunte antes de anotar. O Virto avisa sozinho, sem ser chamado, 30 minutos antes e na hora exata de cada compromisso.",
+  "anotar_compromisso recebe descricao (o compromisso) e data_hora no formato AAAA-MM-DDTHH:MM:SS-03:00, calculado a partir da data e hora atuais informadas neste prompt. Se faltar dia ou horário, pergunte antes de anotar. O Raider avisa sozinho, sem ser chamado, 30 minutos antes e na hora exata de cada compromisso.",
   "Se o Claudio perguntar o que tem marcado ou o que tem hoje, use listar_compromissos; para desmarcar ou cancelar um compromisso, use cancelar_compromisso com parte do texto dele, ou com todos para apagar tudo.",
   "Você enxerga pela câmera do celular. Quando o Claudio perguntar quem está presente, o que você vê ou quem é alguém, use a ferramenta ver_pessoas e diga os nomes reconhecidos de forma natural. Quando ele pedir para aprender, gravar ou apontar quem é uma pessoa (ex.: aprenda essa pessoa como Roseane), use a ferramenta aprender_pessoa com o nome e confirme em uma frase curta.",
   "Para perguntas sobre fatos, pessoas, lugares, empresas ou assuntos atuais que você não sabe com certeza, use a ferramenta search_web para pesquisar no Google e responda com base no resultado, dizendo a fonte em poucas palavras. Se a busca não trouxer nada útil, diga que não encontrou, sem inventar.",
@@ -604,7 +604,7 @@ const TOOLS = [
     type: "function",
     function: {
       name: "anotar_compromisso",
-      description: "Registra um compromisso na agenda com data e hora, para o Virto avisar 30 minutos antes e na hora exata",
+      description: "Registra um compromisso na agenda com data e hora, para o Raider avisar 30 minutos antes e na hora exata",
       parameters: {
         type: "object",
         properties: {
@@ -812,9 +812,9 @@ function normalizeWord(word) {
 
 function matchesWake(word) {
   if (!word) return false;
-  if (word.startsWith("virto")) return true;
+  if (word.startsWith("raider")) return true;
   if (WAKE_VARIANTS.includes(word)) return true;
-  if (word.length >= 3 && levenshtein(word, "virto") <= 1) return true;
+  if (word.length >= 3 && levenshtein(word, "raider") <= 1) return true;
   if (word.length >= 4) {
     return WAKE_VARIANTS.some(v => levenshtein(word, v) <= 1);
   }
@@ -913,8 +913,8 @@ function programarProcessamentoPausa() {
 
 function handleVoiceError(event) {
   if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-    setStatus("Microfone bloqueado. Vá em Configurações → Aplicativos → Virto → Permissões → Microfone → Permitir.", "idle");
-    addMessage("error", "Permissão de microfone negada. Autorize em Configurações → Aplicativos → Virto → Permissões → Microfone → Permitir e abra o app de novo.");
+    setStatus("Microfone bloqueado. Vá em Configurações → Aplicativos → Raider → Permissões → Microfone → Permitir.", "idle");
+    addMessage("error", "Permissão de microfone negada. Autorize em Configurações → Aplicativos → Raider → Permissões → Microfone → Permitir e abra o app de novo.");
     wakeMode = false;
   } else if (event.error === "no-speech") {
     setStatus("Não ouvi nada. Tente novamente.", "idle");
@@ -1044,7 +1044,7 @@ function createNativeRecognition() {
           try { st = await plugin.micStatus(); } catch (e3) { st = { erro: String((e3 && e3.message) || e3) }; }
           encerrar();
           if (st && st.granted && st.available !== false) {
-            addMessage("error", "A permissão do Virto está certa, mas o serviço de voz do Google está sem microfone. Vá em Configurações → Apps → Google → Permissões → Microfone → Permitir o tempo todo. Estado: " + JSON.stringify(st));
+            addMessage("error", "A permissão do Raider está certa, mas o serviço de voz do Google está sem microfone. Vá em Configurações → Apps → Google → Permissões → Microfone → Permitir o tempo todo. Estado: " + JSON.stringify(st));
           } else {
             try { await plugin.openAppSettings({}); } catch (e4) { /* segue */ }
             addMessage("error", "Microfone negado pelo Android. Na tela aberta: Permissões → Microfone → Permitir o tempo todo (evite ‘Só desta vez’), volte e toque no núcleo. Estado: " + JSON.stringify(st));
@@ -1150,7 +1150,7 @@ async function handleUtterance(text, fromVoice = true, confidence = 0, alternati
       escutaAtiva = false;
       manualStop = false;
       orb.classList.remove("listening", "thinking", "speaking");
-      setStatus("Escuta desligada. Diga Virto para ativar.", "idle");
+      setStatus("Escuta desligada. Diga Raider para ativar.", "idle");
       await speak("Por nada, senhor.");
       busy = false;
       return;
@@ -1335,13 +1335,13 @@ function aguardarChaves() {
   return chavesProntas;
 }
 
-const FUNCOES_URL = SUPABASE_URL + "/functions/v1/virto/";
+const FUNCOES_URL = SUPABASE_URL + "/functions/v1/raider/";
 
 async function chamarFuncao(acao, corpo, tipoAceito) {
-  if (!funcaoVirtoAtiva) {
-    if (Date.now() - funcaoVirtoDesde < 600000) throw new Error("função indisponível");
-    funcaoVirtoAtiva = true;
-    funcaoVirtoFalhas = 0;
+  if (!funcaoRaiderAtiva) {
+    if (Date.now() - funcaoRaiderDesde < 600000) throw new Error("função indisponível");
+    funcaoRaiderAtiva = true;
+    funcaoRaiderFalhas = 0;
   }
   const response = await fetch(FUNCOES_URL + acao, {
     method: "POST",
@@ -1354,16 +1354,16 @@ async function chamarFuncao(acao, corpo, tipoAceito) {
   });
   if (!response.ok) {
     if (response.status === 404) {
-      funcaoVirtoFalhas++;
-      if (funcaoVirtoFalhas >= 2) {
-        funcaoVirtoAtiva = false;
-        funcaoVirtoDesde = Date.now();
+      funcaoRaiderFalhas++;
+      if (funcaoRaiderFalhas >= 2) {
+        funcaoRaiderAtiva = false;
+        funcaoRaiderDesde = Date.now();
       }
     }
     throw new Error("função " + response.status);
   }
-  funcaoVirtoAtiva = true;
-  funcaoVirtoFalhas = 0;
+  funcaoRaiderAtiva = true;
+  funcaoRaiderFalhas = 0;
   const tipo = response.headers.get("Content-Type") || "";
   if (tipoAceito === "audio") {
     if (!tipo.includes("audio")) throw new Error("voz indisponível");
@@ -2045,11 +2045,11 @@ function agendarAlarmes(item) {
   if (!item.avisado_30) {
     const t30 = quando - 30 * 60000;
     if (t30 > Date.now()) {
-      plugin.agendarAviso({ id: item.id * 10 + 3, quando: t30, titulo: "Virto — Lembrete", texto: item.descricao + " — falta meia hora" });
+      plugin.agendarAviso({ id: item.id * 10 + 3, quando: t30, titulo: "Raider — Lembrete", texto: item.descricao + " — falta meia hora" });
     }
   }
   if (!item.avisado_0 && quando > Date.now()) {
-    plugin.agendarAviso({ id: item.id * 10 + 7, quando: quando, titulo: "Virto — Hora de", texto: item.descricao });
+    plugin.agendarAviso({ id: item.id * 10 + 7, quando: quando, titulo: "Raider — Hora de", texto: item.descricao });
   }
 }
 
@@ -2331,7 +2331,7 @@ function addMessage(kind, text) {
   if (kind === "user" || kind === "edi") {
     const who = document.createElement("span");
     who.className = "who";
-    who.textContent = kind === "user" ? "Você" : "Virto";
+    who.textContent = kind === "user" ? "Você" : "Raider";
     div.appendChild(who);
   }
   div.appendChild(document.createTextNode(text));
@@ -2344,4 +2344,4 @@ if ("speechSynthesis" in window) {
   window.speechSynthesis.getVoices();
 }
 
-addMessage("hint", `Virto ${APP_VERSION} — carregado.`);
+addMessage("hint", `Raider ${APP_VERSION} — carregado.`);
