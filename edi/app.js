@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v81";
+const APP_VERSION = "v82";
 const WAKE_WORD = "virto";
 const WAKE_VARIANTS = ["virto", "birto", "verto", "virtu", "birtu", "vertu", "virtoo", "birtoo", "virdo", "wirto", "virtó", "virtô"];
 
@@ -294,6 +294,94 @@ async function obterTelemetria() {
     }
   } catch (e) { dados.bateria_pct = null; }
   return dados;
+}
+
+// ===== Painel de informações na mesma tela =====
+let painelTimer = null;
+
+function mostrarPainel(titulo, itens) {
+  try {
+    const painel = document.getElementById("painel");
+    if (!painel || !itens || !itens.length) return;
+    painel.innerHTML = "";
+    const t = document.createElement("div");
+    t.className = "p-titulo";
+    t.textContent = titulo;
+    painel.appendChild(t);
+    for (const item of itens.slice(0, 8)) {
+      const div = document.createElement("div");
+      div.className = "p-item";
+      if (item.chave) {
+        const k = document.createElement("span");
+        k.className = "p-chave";
+        k.textContent = item.chave;
+        div.appendChild(k);
+      }
+      if (item.link) {
+        const a = document.createElement("a");
+        a.href = item.link;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = item.texto;
+        div.appendChild(a);
+      } else {
+        div.appendChild(document.createTextNode(item.texto));
+      }
+      painel.appendChild(div);
+    }
+    painel.classList.add("visivel");
+    painel.onclick = () => painel.classList.remove("visivel");
+    clearTimeout(painelTimer);
+    painelTimer = setTimeout(() => painel.classList.remove("visivel"), 45000);
+  } catch (e) { /* painel é opcional */ }
+}
+
+function painelDeFerramenta(nome, dados) {
+  try {
+    if (!dados || typeof dados !== "object" || dados.erro || dados.aviso) return;
+    if (nome === "get_route" && dados.link_gps) {
+      const itens = [
+        { chave: "de", texto: dados.origem || "—" },
+        { chave: "até", texto: dados.destino || "—" },
+        { chave: "distância", texto: dados.distancia_km + " quilômetros" },
+        { chave: "tempo", texto: dados.duracao_min + " minutos" + (dados.transito_min ? " (mais " + dados.transito_min + " de trânsito)" : "") }
+      ];
+      if (dados.link_gps) itens.push({ chave: "gps", texto: "Toque para abrir a rota no GPS", link: dados.link_gps });
+      mostrarPainel("Rota calculada", itens);
+    } else if (nome === "search_web" && Array.isArray(dados.resultados)) {
+      mostrarPainel("Busca: " + (dados.consulta || ""), dados.resultados.map(r => ({ texto: r.titulo + (r.resumo ? " — " + r.resumo : ""), link: r.link })));
+    } else if (nome === "get_news" && Array.isArray(dados.noticias)) {
+      mostrarPainel("Notícias: " + (dados.assunto || "manchetes"), dados.noticias.map(n => ({ chave: n.hora || "", texto: n.titulo + (n.fonte ? " · " + n.fonte : ""), link: n.link })));
+    } else if (nome === "get_weather" && dados.atual) {
+      const itens = [
+        { chave: "agora", texto: dados.atual.temperatura + " graus, " + dados.atual.condicao + ", sensação de " + dados.atual.sensacao },
+        { chave: "hoje", texto: "máxima " + dados.hoje.maxima + ", mínima " + dados.hoje.minima + (dados.hoje.chuva_mm > 0 ? ", chuva de " + dados.hoje.chuva_mm + " milímetros" : ", sem chuva prevista") },
+        { chave: "amanhã", texto: "máxima " + dados.amanha.maxima + ", mínima " + dados.amanha.minima }
+      ];
+      if (dados.atual.vento_kmh != null) itens.push({ chave: "vento", texto: dados.atual.vento_kmh + " quilômetros por hora" });
+      mostrarPainel("Tempo: " + (dados.local || ""), itens);
+    } else if (nome === "transito" && dados.ocorrências) {
+      const itens = Object.entries(dados.ocorrências).map(([tipo, n]) => ({ chave: n + "x", texto: tipo }));
+      if (!itens.length) itens.push({ texto: "Nenhuma ocorrência registrada num raio de 5 quilômetros, senhor." });
+      mostrarPainel("Trânsito ao vivo: " + (dados.perto_de || ""), itens);
+    } else if (nome === "onde_estou" && (dados.rua || dados.cidade)) {
+      const endereco = [dados.rua, dados.bairro, dados.cidade, dados.estado].filter(Boolean).join(", ");
+      mostrarPainel("Localização atual", [{ texto: endereco, link: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(endereco) }]);
+    } else if (nome === "listar_compromissos" && Array.isArray(dados.compromissos)) {
+      mostrarPainel("Compromissos", dados.compromissos.map(c => ({ chave: c.quando, texto: c.descricao })));
+    } else if (nome === "get_messages" && Array.isArray(dados.mensagens)) {
+      mostrarPainel("Mensagens do WhatsApp", dados.mensagens.map(m => ({ chave: m.de || m.remetente || "", texto: m.texto || m.mensagem || m.conteudo || "" })));
+    } else if (nome === "telemetria") {
+      atualizarAnelBateria(dados);
+      const itens = [];
+      if (dados.bateria_pct != null) itens.push({ chave: "bateria", texto: dados.bateria_pct + " por cento" + (dados.carregando ? " (carregando)" : "") });
+      if (dados.rede) itens.push({ chave: "rede", texto: dados.rede + (dados.tipo_conexao ? " (" + dados.tipo_conexao + ")" : "") });
+      if (dados.velocidade_mbps) itens.push({ chave: "velocidade", texto: dados.velocidade_mbps + " megabits" });
+      mostrarPainel("Telemetria do aparelho", itens);
+    } else if (nome === "ver_imagem" && dados.descricao) {
+      mostrarPainel("O que eu vejo", [{ texto: dados.descricao }]);
+    }
+  } catch (e) { /* painel é opcional */ }
 }
 
 function atualizarAnelBateria(dados) {
@@ -1394,6 +1482,7 @@ async function askGroq() {
         } catch (e) {
           result = JSON.stringify({ erro: "Não consegui executar a operação." });
         }
+        try { painelDeFerramenta(call.function.name, JSON.parse(result)); } catch (e) { /* painel é opcional */ }
         history.push({ role: "tool", tool_call_id: call.id, name: call.function.name, content: result });
       }
       continue;
@@ -1539,7 +1628,7 @@ async function getNews(assunto) {
     total: items.length,
     noticias: items.slice(0, 12).map(n => {
       const { titulo, fonte } = splitHeadline(n.title);
-      return { titulo: titulo, fonte: fonte, hora: formatHour(n.pubDate) };
+      return { titulo: titulo, fonte: fonte, hora: formatHour(n.pubDate), link: n.link || "" };
     })
   };
 }
@@ -1677,9 +1766,9 @@ async function getRoute(destino, origem, abrir) {
       distancia = rota.distance;
       duracao = rota.duration;
     }
+    const mapa = `https://www.google.com/maps/dir/?api=1&destination=${chegada.lat},${chegada.lon}&travelmode=driving` +
+      (origem ? `&origin=${partida.lat},${partida.lon}` : "");
     if (abrir) {
-      const mapa = `https://www.google.com/maps/dir/?api=1&destination=${chegada.lat},${chegada.lon}&travelmode=driving` +
-        (origem ? `&origin=${partida.lat},${partida.lon}` : "");
       try { window.open(mapa, "_blank"); } catch (e) { /* segue falando */ }
     }
     const resultado = {
@@ -1687,7 +1776,8 @@ async function getRoute(destino, origem, abrir) {
       origem: partida.nome,
       distancia_km: Math.round(distancia / 100) / 10,
       duracao_min: Math.round(duracao / 60),
-      abriu_gps: !!abrir
+      abriu_gps: !!abrir,
+      link_gps: mapa
     };
     if (atraso > 60) resultado.transito_min = Math.round(atraso / 60);
     return resultado;
@@ -1728,7 +1818,8 @@ async function searchWeb(consulta) {
         resultados: organic.slice(0, 5).map(r => ({
           titulo: r.title || "",
           resumo: (r.snippet || "").replace(/\s+/g, " ").trim(),
-          fonte: dominioDe(r.link || "")
+          fonte: dominioDe(r.link || ""),
+          link: r.link || ""
         }))
       };
     } catch (e) { /* tenta o próximo caminho */ }
