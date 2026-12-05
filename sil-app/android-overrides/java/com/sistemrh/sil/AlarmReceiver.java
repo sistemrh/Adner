@@ -18,13 +18,13 @@ public class AlarmReceiver extends BroadcastReceiver {
       String titulo = intent.getStringExtra("titulo");
       String texto = intent.getStringExtra("texto");
       int id = intent.getIntExtra("id", 0);
-      if (titulo == null) titulo = "Raider";
+      if (titulo == null) titulo = "Alfi";
       if (texto == null) texto = "";
 
       NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
       Notification.Builder builder;
       if (Build.VERSION.SDK_INT >= 26) {
-        NotificationChannel canal = new NotificationChannel("tiz_avisos", "Avisos da Tiz", NotificationManager.IMPORTANCE_HIGH);
+        NotificationChannel canal = new NotificationChannel("tiz_avisos", "Avisos do Alfi", NotificationManager.IMPORTANCE_HIGH);
         canal.enableVibration(true);
         canal.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
           new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());

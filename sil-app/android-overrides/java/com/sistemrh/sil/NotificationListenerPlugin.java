@@ -144,7 +144,7 @@ public class NotificationListenerPlugin extends Plugin {
   public void agendarAviso(final PluginCall call) {
     int id = call.getInt("id", 0);
     Double quando = call.getDouble("quando", 0.0);
-    String titulo = call.getString("titulo", "Raider");
+    String titulo = call.getString("titulo", "Alfi");
     String texto = call.getString("texto", "");
     if (id == 0 || quando == null || quando <= 0) {
       call.reject("Dados incompletos para o aviso");
