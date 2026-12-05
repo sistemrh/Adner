@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v86";
+const APP_VERSION = "v87";
 const WAKE_WORD = "alfi";
 const WAKE_VARIANTS = ["alfi", "alfie", "alfy", "auvi", "aufi", "alphie", "alphi"];
 // Palavras comuns que NÃO podem ativar (dista 1 letra de "alfi" ou de uma variante):
@@ -498,10 +498,20 @@ async function dialPhone(numero) {
 
 async function getMessages() {
   try {
+    const pluginN = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NotificationListener;
+    if (pluginN && pluginN.notificacaoStatus) {
+      try {
+        const st = await pluginN.notificacaoStatus();
+        if (st && st.ativo === false) {
+          try { if (pluginN.openSettings) pluginN.openSettings(); } catch (e) { }
+          return { erro: "O Alfi está sem acesso às notificações do celular. Abri a tela de acesso; toque no Alfi e ative o acesso às notificações." };
+        }
+      } catch (e) { /* segue sem diagnóstico */ }
+    }
     const response = await supabaseRequest(`${MESSAGES_TABLE}?select=id,remetente,texto,recebida&lida=eq.false&order=recebida.desc&limit=15`);
     const rows = await response.json();
     if (!rows.length) {
-      return { novas: 0, aviso: "Nenhuma mensagem nova do WhatsApp." };
+      return { novas: 0, aviso: "Nenhuma mensagem nova do WhatsApp foi capturada. Se você esperava mensagens, o acesso às notificações pode ter sido desligado ou nenhum aviso chegou desde o último pedido." };
     }
     for (const row of rows) {
       try {

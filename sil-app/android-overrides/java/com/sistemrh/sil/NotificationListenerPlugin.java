@@ -75,6 +75,19 @@ public class NotificationListenerPlugin extends Plugin {
   }
 
   @PluginMethod
+  public void notificacaoStatus(PluginCall call) {
+    JSObject ret = new JSObject();
+    try {
+      String listeners = Settings.Secure.getString(getContext().getContentResolver(), "enabled_notification_listeners");
+      ret.put("ativo", listeners != null && listeners.contains(getContext().getPackageName()));
+    } catch (Exception e) {
+      ret.put("ativo", false);
+    }
+    ret.put("pkg", getContext().getPackageName());
+    call.resolve(ret);
+  }
+
+  @PluginMethod
   public void requestMic(final PluginCall call) {
     if (hasMic()) {
       JSObject ok = new JSObject();
