@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v93";
+const APP_VERSION = "v94";
 const PONTE_JSON_URL = "https://raw.githubusercontent.com/sistemrh/ptwa/main/ponte.json";
 let ponteCache = null;
 let ponteCacheEm = 0;
@@ -126,6 +126,7 @@ const SYSTEM_PROMPT = [
   "Para perguntas sobre o tempo, use a ferramenta get_weather. Se o Claudio não disser a cidade, chame get_weather sem cidade mesmo assim: ela usa a localização atual do celular e nunca pergunte qual cidade antes.",
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
   "Se o Claudio pedir a última mensagem, as últimas mensagens ou o que uma pessoa específica disse no WhatsApp (ex.: última mensagem da minha esposa, o que o Nilson mandou), use a ferramenta mensagem_de com o nome da pessoa. Se ele disser só o parentesco ou apelido (minha esposa, meu filho), consulte a memória para descobrir o nome e use a ferramenta; se não achar nas memórias, pergunte com educação quem é a pessoa antes.",
+  "REGRA FERREA sobre mensagens do WhatsApp: você só pode citar uma mensagem que veio de verdade no resultado de get_messages ou mensagem_de. Se a ferramenta não achar nada, vier vazia ou avisar que não há histórico, diga com honestidade que nenhuma mensagem dessa pessoa chegou até você ainda (pode explicar que o histórico do WhatsApp começa a ser gravado pela ponte) e NUNCA invente, simule, parafraseie ou imagine o conteúdo de uma mensagem, mesmo a pedido ou para exemplo. Nunca repita conteúdo de mensagem que não veio da ferramenta.",
   "Depois de ler uma mensagem do WhatsApp para o Claudio, ofereça responder: pergunte se ele quer ditar a resposta ou se prefere que você redija. Se ele ditar, envie quase literal, no máximo com polimento mínimo de escrita, sem mudar o sentido nem acrescentar coisas. Se ele mandar você responder (ex.: responde você, resolve aí), redija você mesmo uma resposta curta, educada e direta em nome do Claudio, coerente com a mensagem recebida, e envie com a ferramenta mandar_whatsapp usando o chat_id ou o nome do contato. Depois de enviar, confirme em uma frase curta dizendo para quem foi e o essencial do que foi dito. Nunca envie mensagem sem o Claudio ter pedido.",
   "Quando Claudio pedir para mandar, enviar ou responder uma mensagem de WhatsApp, use a ferramenta mandar_whatsapp com o telefone do destinatário (ou o chat_id, se for responder uma mensagem recebida) e o texto. Quando a ponte estiver no ar, a mensagem é enviada de verdade na hora; sem ponte, ela abre pronta no WhatsApp para o Claudio confirmar com um toque. Se não souber o número, pergunte antes ou consulte a memória; nunca invente um número.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
