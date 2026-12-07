@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v92";
+const APP_VERSION = "v93";
 const PONTE_JSON_URL = "https://raw.githubusercontent.com/sistemrh/ptwa/main/ponte.json";
 let ponteCache = null;
 let ponteCacheEm = 0;
@@ -150,6 +150,7 @@ const MEMORY_TABLE = "memories";
 const MEMORY_KEY = "sil-memories";
 const LAST_CHAT_KEY = "sil-last-chat";
 const MESSAGES_TABLE = "messages";
+const COMANDOS_TABLE = "comandos";
 const AGENDA_TABLE = "agenda";
 
 let memories = [];
@@ -570,10 +571,18 @@ async function dialPhone(numero) {
   return { ok: true, abriu: "discador com o número pronto" };
 }
 
-// Resolve nome de contato → chatId (via lista de chats da ponte)
+// Resolve nome de contato → chatId
+// 1º pelo histórico no Supabase (o agente ptwa salva chat_id junto); 2º pela lista de chats da ponte
 async function chatIdDe(nome) {
   const busca = normalizarTexto(nome || "");
   if (!busca) return null;
+  try {
+    const r = await supabaseRequest(`${MESSAGES_TABLE}?select=remetente,chat_id&order=id.desc&limit=200`);
+    const rows = await r.json();
+    for (const row of rows) {
+      if (row.chat_id && normalizarTexto(row.remetente || "").includes(busca)) return row.chat_id;
+    }
+  } catch (e) { /* segue para a ponte */ }
   const nomes = await ponteNomes();
   if (!nomes) return null;
   for (const [cid, nomeChat] of Object.entries(nomes)) {
@@ -582,14 +591,44 @@ async function chatIdDe(nome) {
   return null;
 }
 
+// Envia pela fila de comandos no Supabase: o agente ptwa consome a cada 10s e entrega no WhatsApp.
+// Caminho seguro: o navegador nunca precisa das chaves da ponte (repo ptwa privado).
+async function comandoEnviar(destino, texto) {
+  const msg = (texto || "").trim();
+  if (!msg) return { ok: false, erro: "Mensagem vazia." };
+  let chatId = (destino || "").trim();
+  if (!chatId.includes("@")) {
+    const digits = chatId.replace(/[^0-9]/g, "");
+    if (digits.length < 10) return { ok: false, erro: "Número inválido ou incompleto." };
+    const numero = digits.startsWith("55") && digits.length >= 12 ? digits : "55" + digits;
+    chatId = numero + "@c.us";
+  }
+  try {
+    await supabaseRequest(COMANDOS_TABLE, {
+      method: "POST",
+      headers: { "Prefer": "return=minimal" },
+      body: JSON.stringify({ chat_id: chatId, texto: msg })
+    });
+    return { ok: true, enviado: "mensagem entregue ao WhatsApp pela ponte para " + chatId };
+  } catch (e) {
+    return { ok: false, erro: "Não consegui registrar o envio na ponte agora." };
+  }
+}
+
 async function mandarWhatsapp(telefone, texto, chatId, nome) {
-  // ponte ao vivo: envia de verdade, sem confirmação
   let destino = chatId || telefone;
   if (!destino && nome) destino = await chatIdDe(nome);
   if (destino) {
-    const pelaPonte = await ponteSend(destino, texto);
-    if (pelaPonte.ok) return pelaPonte;
-    // ponte morta: cai para o wa.me abaixo com o número
+    // ponte ao vivo e legível pelo navegador: envia direto
+    const p = await ponteInfo();
+    if (p) {
+      const pelaPonte = await ponteSend(destino, texto);
+      if (pelaPonte.ok) return pelaPonte;
+    }
+    // caminho seguro: fila de comandos no Supabase (o agente ptwa envia de verdade)
+    const peloComando = await comandoEnviar(destino, texto);
+    if (peloComando.ok) return peloComando;
+    // tudo falhou: cai para o wa.me abaixo com o número
     if (!chatId && /^[0-9+]+$/.test(String(destino))) telefone = destino;
   }
   const digits = (telefone || "").replace(/[^0-9]/g, "");
@@ -681,7 +720,7 @@ async function getMessages() {
         }
       } catch (e) { /* segue sem diagnóstico */ }
     }
-    const response = await supabaseRequest(`${MESSAGES_TABLE}?select=id,remetente,texto,recebida&lida=eq.false&order=recebida.desc&limit=15`);
+    const response = await supabaseRequest(`${MESSAGES_TABLE}?select=id,remetente,texto,recebida,chat_id&lida=eq.false&order=recebida.desc&limit=15`);
     const rows = await response.json();
     if (!rows.length) {
       return { novas: 0, aviso: "Nenhuma mensagem nova do WhatsApp foi capturada. Se você esperava mensagens, o acesso às notificações pode ter sido desligado ou nenhum aviso chegou desde o último pedido." };
@@ -700,6 +739,7 @@ async function getMessages() {
       mensagens: rows.map(r => ({
         de: r.remetente,
         texto: r.texto,
+        chat_id: r.chat_id || "",
         quando: new Date(r.recebida).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
       }))
     };
@@ -712,14 +752,14 @@ async function mensagensDe(nome) {
   const busca = normalizarTexto(nome || "");
   if (!busca) return { erro: "Diga o nome da pessoa." };
   try {
-    const r = await supabaseRequest(`${MESSAGES_TABLE}?select=remetente,texto,recebida,lida&order=recebida.desc&limit=80`);
+    const r = await supabaseRequest(`${MESSAGES_TABLE}?select=remetente,texto,recebida,lida,chat_id&order=recebida.desc&limit=200`);
     const rows = await r.json();
     const achadas = rows.filter(x => normalizarTexto(x.remetente || "").includes(busca));
     if (!achadas.length) {
       return { nenhuma: true, aviso: "Não encontrei mensagens de " + nome + " no histórico capturado até agora." };
     }
     const contato = achadas[0].remetente;
-    const chat_id = await chatIdDe(contato);
+    const chat_id = achadas[0].chat_id || await chatIdDe(contato);
     return {
       contato: contato,
       chat_id: chat_id || undefined,

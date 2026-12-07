@@ -28,7 +28,7 @@ import java.util.ArrayList;
     @Permission(alias = "location", strings = { android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION })
   }
 )
-// Tiz: bundle web v92 — sem mudança de comportamento nativo
+// Tiz: bundle web v93 — envio de WhatsApp via fila de comandos no Supabase
 public class NotificationListenerPlugin extends Plugin {
   private static NotificationListenerPlugin instance;
   private SpeechRecognizer recognizer;
