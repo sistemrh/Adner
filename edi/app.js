@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v90";
+const APP_VERSION = "v91";
 const PONTE_JSON_URL = "https://raw.githubusercontent.com/sistemrh/ptwa/main/ponte.json";
 let ponteCache = null;
 let ponteCacheEm = 0;
@@ -125,6 +125,7 @@ const SYSTEM_PROMPT = [
   "Quando Claudio pedir para esquecer ou apagar algo, use a ferramenta forget e confirme.",
   "Para perguntas sobre o tempo, use a ferramenta get_weather. Se o Claudio não disser a cidade, chame get_weather sem cidade mesmo assim: ela usa a localização atual do celular e nunca pergunte qual cidade antes.",
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
+  "Se o Claudio pedir a última mensagem, as últimas mensagens ou o que uma pessoa específica disse no WhatsApp (ex.: última mensagem da minha esposa, o que o Nilson mandou), use a ferramenta mensagem_de com o nome da pessoa. Se ele disser só o parentesco ou apelido (minha esposa, meu filho), consulte a memória para descobrir o nome e use a ferramenta; se não achar nas memórias, pergunte com educação quem é a pessoa antes.",
   "Quando Claudio pedir para mandar, enviar ou responder uma mensagem de WhatsApp, use a ferramenta mandar_whatsapp com o telefone do destinatário (ou o chat_id, se for responder uma mensagem recebida) e o texto. Quando a ponte estiver no ar, a mensagem é enviada de verdade na hora; sem ponte, ela abre pronta no WhatsApp para o Claudio confirmar com um toque. Se não souber o número, pergunte antes ou consulte a memória; nunca invente um número.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
@@ -593,6 +594,33 @@ async function mandarWhatsapp(telefone, texto, chatId) {
   return { ok: true, abriu: "o WhatsApp com a mensagem pronta para " + numero + "; o Claudio confirma o envio com um toque no botão enviar" };
 }
 
+// Nomes dos chats da ponte (cache 60s)
+let ponteNomesCache = null;
+let ponteNomesEm = 0;
+async function ponteNomes() {
+  if (ponteNomesCache && Date.now() - ponteNomesEm < 60000) return ponteNomesCache;
+  const p = await ponteInfo();
+  if (!p || !p.dashboard || !p.dashboard_key || !p.session_id) return null;
+  try {
+    const r = await fetch(p.dashboard.replace(/\/$/, "") + "/api/sessions/" + p.session_id + "/chats", {
+      headers: { "X-API-Key": p.dashboard_key }
+    });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const arr = Array.isArray(d) ? d : (d.data || d.messages || []);
+    const mapa = {};
+    for (const c of arr) {
+      const cid = String(c.chatId ?? c.id ?? "");
+      if (cid) mapa[cid] = String(c.name ?? c.contactName ?? c.pushname ?? "") || cid;
+    }
+    ponteNomesCache = mapa;
+    ponteNomesEm = Date.now();
+    return mapa;
+  } catch (e) {
+    return null;
+  }
+}
+
 async function getMessages() {
   try {
     // 1) ponte ptwa ao vivo: mensagens completas do WhatsApp (não só notificações)
@@ -601,11 +629,27 @@ async function getMessages() {
       if (!inbox.length) {
         return { novas: 0, origem: "ponte", aviso: "Nenhuma mensagem nova chegou no WhatsApp pela ponte." };
       }
+      const nomes = (await ponteNomes()) || {};
+      // persiste no histórico (Supabase) com o nome do contato
+      for (const m of inbox) {
+        try {
+          await supabaseRequest(MESSAGES_TABLE, {
+            method: "POST",
+            body: JSON.stringify({
+              app: "whatsapp",
+              remetente: nomes[m.chatId] || (m.chatId || "").split("@")[0],
+              texto: m.text || "",
+              recebida: m.at || new Date().toISOString()
+            }),
+            headers: { "Prefer": "return=minimal" }
+          });
+        } catch (e) { /* segue */ }
+      }
       return {
         novas: inbox.length,
         origem: "ponte",
         mensagens: inbox.map(m => ({
-          de: (m.chatId || "").split("@")[0],
+          de: nomes[m.chatId] || (m.chatId || "").split("@")[0],
           texto: m.text || "",
           chat_id: m.chatId || "",
           quando: m.at ? new Date(m.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : ""
@@ -647,6 +691,29 @@ async function getMessages() {
     };
   } catch (e) {
     return { aviso: "Não consegui acessar as mensagens agora." };
+  }
+}
+
+async function mensagensDe(nome) {
+  const busca = normalizarTexto(nome || "");
+  if (!busca) return { erro: "Diga o nome da pessoa." };
+  try {
+    const r = await supabaseRequest(`${MESSAGES_TABLE}?select=remetente,texto,recebida,lida&order=recebida.desc&limit=80`);
+    const rows = await r.json();
+    const achadas = rows.filter(x => normalizarTexto(x.remetente || "").includes(busca));
+    if (!achadas.length) {
+      return { nenhuma: true, aviso: "Não encontrei mensagens de " + nome + " no histórico capturado até agora." };
+    }
+    return {
+      contato: achadas[0].remetente,
+      total: achadas.length,
+      mensagens: achadas.slice(0, 5).map(x => ({
+        texto: x.texto,
+        quando: new Date(x.recebida).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+      }))
+    };
+  } catch (e) {
+    return { erro: "Não consegui consultar o histórico agora." };
   }
 }
 
@@ -793,6 +860,20 @@ const TOOLS = [
       name: "get_messages",
       description: "Lê as mensagens novas do WhatsApp que chegaram no celular e as marca como lidas",
       parameters: { type: "object", properties: {} }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "mensagem_de",
+      description: "Busca no histórico as últimas mensagens recebidas de uma pessoa específica pelo nome, mesmo que já tenham sido lidas",
+      parameters: {
+        type: "object",
+        properties: {
+          nome: { type: "string", description: "Nome (ou parte do nome) da pessoa, ex.: Nilson, Roseane" }
+        },
+        required: ["nome"]
+      }
     }
   },
   {
@@ -1617,6 +1698,8 @@ async function askGroq() {
             result = JSON.stringify(await getMessages());
           } else if (call.function.name === "dial_phone") {
             result = JSON.stringify(await dialPhone(args.numero || ""));
+          } else if (call.function.name === "mensagem_de") {
+            result = JSON.stringify(await mensagensDe(args.nome || ""));
           } else if (call.function.name === "mandar_whatsapp") {
             result = JSON.stringify(await mandarWhatsapp(args.telefone || "", args.texto || "", args.chat_id || ""));
           } else if (call.function.name === "remember") {
