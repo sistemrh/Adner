@@ -3,7 +3,66 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v88";
+const APP_VERSION = "v89";
+const PONTE_JSON_URL = "https://raw.githubusercontent.com/sistemrh/ptwa/main/ponte.json";
+let ponteCache = null;
+let ponteCacheEm = 0;
+
+// Ponte ptwa: lê ponte.json do repo (publicado pelo workflow ao vivo)
+async function ponteInfo() {
+  if (ponteCache && Date.now() - ponteCacheEm < 60000) return ponteCache;
+  try {
+    const r = await fetch(PONTE_JSON_URL + "?t=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("ponte indisponível");
+    const j = await r.json();
+    const idadeH = (Date.now() - new Date(j.at).getTime()) / 3600000;
+    if (!j.agent_url || !j.agent_token || idadeH > (j.expira_horas || 5.5)) throw new Error("ponte expirada");
+    ponteCache = j;
+    ponteCacheEm = Date.now();
+    return j;
+  } catch (e) {
+    ponteCache = null;
+    return null;
+  }
+}
+
+async function ponteInbox() {
+  const p = await ponteInfo();
+  if (!p) return null;
+  try {
+    const r = await fetch(p.agent_url + "/inbox", { headers: { Authorization: "Bearer " + p.agent_token } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return Array.isArray(j.messages) ? j.messages : [];
+  } catch (e) {
+    return null;
+  }
+}
+
+async function ponteSend(destino, texto) {
+  const p = await ponteInfo();
+  if (!p) return { ok: false, erro: "A ponte WhatsApp não está no ar agora." };
+  let chatId = (destino || "").trim();
+  if (!chatId.includes("@")) {
+    const digits = chatId.replace(/[^0-9]/g, "");
+    if (digits.length < 10) return { ok: false, erro: "Número inválido ou incompleto." };
+    const numero = digits.startsWith("55") && digits.length >= 12 ? digits : "55" + digits;
+    chatId = numero + "@c.us";
+  }
+  const msg = (texto || "").trim();
+  if (!msg) return { ok: false, erro: "Mensagem vazia." };
+  try {
+    const r = await fetch(p.agent_url + "/send", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + p.agent_token, "Content-Type": "application/json" },
+      body: JSON.stringify({ chatId: chatId, text: msg })
+    });
+    if (!r.ok) return { ok: false, erro: "A ponte recusou o envio (código " + r.status + ")." };
+    return { ok: true, enviado: "mensagem entregue ao WhatsApp pela ponte para " + chatId };
+  } catch (e) {
+    return { ok: false, erro: "Não consegui falar com a ponte agora." };
+  }
+}
 const WAKE_WORD = "alfi";
 const WAKE_VARIANTS = ["alfi", "alfie", "alfy", "auvi", "aufi", "alphie", "alphi"];
 // Palavras comuns que NÃO podem ativar (dista 1 letra de "alfi" ou de uma variante):
@@ -54,7 +113,7 @@ const SYSTEM_PROMPT = [
   "Quando Claudio pedir para esquecer ou apagar algo, use a ferramenta forget e confirme.",
   "Para perguntas sobre o tempo, use a ferramenta get_weather. Se o Claudio não disser a cidade, chame get_weather sem cidade mesmo assim: ela usa a localização atual do celular e nunca pergunte qual cidade antes.",
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
-  "Quando Claudio pedir para mandar, enviar ou responder uma mensagem de WhatsApp, use a ferramenta mandar_whatsapp com o telefone do destinatário e o texto; a mensagem abre pronta no WhatsApp e o Claudio confirma com um toque. Se não souber o número, pergunte antes ou consulte a memória; nunca invente um número.",
+  "Quando Claudio pedir para mandar, enviar ou responder uma mensagem de WhatsApp, use a ferramenta mandar_whatsapp com o telefone do destinatário (ou o chat_id, se for responder uma mensagem recebida) e o texto. Quando a ponte estiver no ar, a mensagem é enviada de verdade na hora; sem ponte, ela abre pronta no WhatsApp para o Claudio confirmar com um toque. Se não souber o número, pergunte antes ou consulte a memória; nunca invente um número.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
   "Você mantém a agenda do Claudio. Quando ele mencionar um compromisso, atividade ou tarefa com dia e horário (ex.: amanhã às 7h tenho reunião, quinta às 15h médico), use a ferramenta anotar_compromisso e confirme dizendo o dia e a hora com suas palavras.",
@@ -497,7 +556,15 @@ async function dialPhone(numero) {
   return { ok: true, abriu: "discador com o número pronto" };
 }
 
-async function mandarWhatsapp(telefone, texto) {
+async function mandarWhatsapp(telefone, texto, chatId) {
+  // ponte ao vivo: envia de verdade, sem confirmação
+  const destino = chatId || telefone;
+  if (destino) {
+    const pelaPonte = await ponteSend(destino, texto);
+    if (pelaPonte.ok) return pelaPonte;
+    // ponte morta: cai para o wa.me abaixo com o número
+    if (!chatId) telefone = destino;
+  }
   const digits = (telefone || "").replace(/[^0-9]/g, "");
   if (digits.length < 10) {
     return { ok: false, erro: "Número inválido ou incompleto. Preciso do número com DDD; se for fora do Brasil, com o código do país." };
@@ -516,6 +583,24 @@ async function mandarWhatsapp(telefone, texto) {
 
 async function getMessages() {
   try {
+    // 1) ponte ptwa ao vivo: mensagens completas do WhatsApp (não só notificações)
+    const inbox = await ponteInbox();
+    if (inbox !== null) {
+      if (!inbox.length) {
+        return { novas: 0, origem: "ponte", aviso: "Nenhuma mensagem nova chegou no WhatsApp pela ponte." };
+      }
+      return {
+        novas: inbox.length,
+        origem: "ponte",
+        mensagens: inbox.map(m => ({
+          de: (m.chatId || "").split("@")[0],
+          texto: m.text || "",
+          chat_id: m.chatId || "",
+          quando: m.at ? new Date(m.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : ""
+        }))
+      };
+    }
+    // 2) sem ponte: notificações nativas do celular
     const pluginN = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NotificationListener;
     if (pluginN && pluginN.notificacaoStatus) {
       try {
@@ -707,9 +792,10 @@ const TOOLS = [
         type: "object",
         properties: {
           telefone: { type: "string", description: "Número do destinatário com DDD, só dígitos, ex.: 11987654321; fora do Brasil com código do país" },
-          texto: { type: "string", description: "Texto da mensagem a preparar" }
+          texto: { type: "string", description: "Texto da mensagem a preparar" },
+          chat_id: { type: "string", description: "ChatId do WhatsApp (ex.: 5511999999999@c.us) — use-o, em vez do telefone, quando for responder uma mensagem recebida" }
         },
-        required: ["telefone", "texto"]
+        required: ["texto"]
       }
     }
   },
@@ -1520,7 +1606,7 @@ async function askGroq() {
           } else if (call.function.name === "dial_phone") {
             result = JSON.stringify(await dialPhone(args.numero || ""));
           } else if (call.function.name === "mandar_whatsapp") {
-            result = JSON.stringify(await mandarWhatsapp(args.telefone || "", args.texto || ""));
+            result = JSON.stringify(await mandarWhatsapp(args.telefone || "", args.texto || "", args.chat_id || ""));
           } else if (call.function.name === "remember") {
             const fato = (args.fato || "").trim();
             if (fato) {
