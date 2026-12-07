@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v91";
+const APP_VERSION = "v92";
 const PONTE_JSON_URL = "https://raw.githubusercontent.com/sistemrh/ptwa/main/ponte.json";
 let ponteCache = null;
 let ponteCacheEm = 0;
@@ -126,6 +126,7 @@ const SYSTEM_PROMPT = [
   "Para perguntas sobre o tempo, use a ferramenta get_weather. Se o Claudio não disser a cidade, chame get_weather sem cidade mesmo assim: ela usa a localização atual do celular e nunca pergunte qual cidade antes.",
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
   "Se o Claudio pedir a última mensagem, as últimas mensagens ou o que uma pessoa específica disse no WhatsApp (ex.: última mensagem da minha esposa, o que o Nilson mandou), use a ferramenta mensagem_de com o nome da pessoa. Se ele disser só o parentesco ou apelido (minha esposa, meu filho), consulte a memória para descobrir o nome e use a ferramenta; se não achar nas memórias, pergunte com educação quem é a pessoa antes.",
+  "Depois de ler uma mensagem do WhatsApp para o Claudio, ofereça responder: pergunte se ele quer ditar a resposta ou se prefere que você redija. Se ele ditar, envie quase literal, no máximo com polimento mínimo de escrita, sem mudar o sentido nem acrescentar coisas. Se ele mandar você responder (ex.: responde você, resolve aí), redija você mesmo uma resposta curta, educada e direta em nome do Claudio, coerente com a mensagem recebida, e envie com a ferramenta mandar_whatsapp usando o chat_id ou o nome do contato. Depois de enviar, confirme em uma frase curta dizendo para quem foi e o essencial do que foi dito. Nunca envie mensagem sem o Claudio ter pedido.",
   "Quando Claudio pedir para mandar, enviar ou responder uma mensagem de WhatsApp, use a ferramenta mandar_whatsapp com o telefone do destinatário (ou o chat_id, se for responder uma mensagem recebida) e o texto. Quando a ponte estiver no ar, a mensagem é enviada de verdade na hora; sem ponte, ela abre pronta no WhatsApp para o Claudio confirmar com um toque. Se não souber o número, pergunte antes ou consulte a memória; nunca invente um número.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
@@ -569,14 +570,27 @@ async function dialPhone(numero) {
   return { ok: true, abriu: "discador com o número pronto" };
 }
 
-async function mandarWhatsapp(telefone, texto, chatId) {
+// Resolve nome de contato → chatId (via lista de chats da ponte)
+async function chatIdDe(nome) {
+  const busca = normalizarTexto(nome || "");
+  if (!busca) return null;
+  const nomes = await ponteNomes();
+  if (!nomes) return null;
+  for (const [cid, nomeChat] of Object.entries(nomes)) {
+    if (normalizarTexto(nomeChat).includes(busca)) return cid;
+  }
+  return null;
+}
+
+async function mandarWhatsapp(telefone, texto, chatId, nome) {
   // ponte ao vivo: envia de verdade, sem confirmação
-  const destino = chatId || telefone;
+  let destino = chatId || telefone;
+  if (!destino && nome) destino = await chatIdDe(nome);
   if (destino) {
     const pelaPonte = await ponteSend(destino, texto);
     if (pelaPonte.ok) return pelaPonte;
     // ponte morta: cai para o wa.me abaixo com o número
-    if (!chatId) telefone = destino;
+    if (!chatId && /^[0-9+]+$/.test(String(destino))) telefone = destino;
   }
   const digits = (telefone || "").replace(/[^0-9]/g, "");
   if (digits.length < 10) {
@@ -704,8 +718,11 @@ async function mensagensDe(nome) {
     if (!achadas.length) {
       return { nenhuma: true, aviso: "Não encontrei mensagens de " + nome + " no histórico capturado até agora." };
     }
+    const contato = achadas[0].remetente;
+    const chat_id = await chatIdDe(contato);
     return {
-      contato: achadas[0].remetente,
+      contato: contato,
+      chat_id: chat_id || undefined,
       total: achadas.length,
       mensagens: achadas.slice(0, 5).map(x => ({
         texto: x.texto,
@@ -886,7 +903,8 @@ const TOOLS = [
         properties: {
           telefone: { type: "string", description: "Número do destinatário com DDD, só dígitos, ex.: 11987654321; fora do Brasil com código do país" },
           texto: { type: "string", description: "Texto da mensagem a preparar" },
-          chat_id: { type: "string", description: "ChatId do WhatsApp (ex.: 5511999999999@c.us) — use-o, em vez do telefone, quando for responder uma mensagem recebida" }
+          chat_id: { type: "string", description: "ChatId do WhatsApp (ex.: 5511999999999@c.us) — use-o, em vez do telefone, quando for responder uma mensagem recebida" },
+          nome: { type: "string", description: "Nome do contato — a ponte resolve o chat sozinha; use quando souber só o nome (ex.: responder para a Roseane)" }
         },
         required: ["texto"]
       }
@@ -1701,7 +1719,7 @@ async function askGroq() {
           } else if (call.function.name === "mensagem_de") {
             result = JSON.stringify(await mensagensDe(args.nome || ""));
           } else if (call.function.name === "mandar_whatsapp") {
-            result = JSON.stringify(await mandarWhatsapp(args.telefone || "", args.texto || "", args.chat_id || ""));
+            result = JSON.stringify(await mandarWhatsapp(args.telefone || "", args.texto || "", args.chat_id || "", args.nome || ""));
           } else if (call.function.name === "remember") {
             const fato = (args.fato || "").trim();
             if (fato) {
