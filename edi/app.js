@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v89";
+const APP_VERSION = "v90";
 const PONTE_JSON_URL = "https://raw.githubusercontent.com/sistemrh/ptwa/main/ponte.json";
 let ponteCache = null;
 let ponteCacheEm = 0;
@@ -51,11 +51,23 @@ async function ponteSend(destino, texto) {
   }
   const msg = (texto || "").trim();
   if (!msg) return { ok: false, erro: "Mensagem vazia." };
+  // 1) envio direto pelo OpenWA (caminho mais confiável)
+  if (p.dashboard && p.dashboard_key && p.session_id) {
+    try {
+      const r = await fetch(p.dashboard.replace(/\/$/, "") + "/api/sessions/" + p.session_id + "/messages/send-text", {
+        method: "POST",
+        headers: { "X-API-Key": p.dashboard_key, "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: chatId, text: msg })
+      });
+      if (r.ok) return { ok: true, enviado: "mensagem entregue ao WhatsApp pela ponte para " + chatId };
+    } catch (e) { /* tenta pelo agente */ }
+  }
+  // 2) envio pelo agente ptwa
   try {
     const r = await fetch(p.agent_url + "/send", {
       method: "POST",
       headers: { Authorization: "Bearer " + p.agent_token, "Content-Type": "application/json" },
-      body: JSON.stringify({ chatId: chatId, text: msg })
+      body: JSON.stringify({ sessionId: p.session_id, chatId: chatId, text: msg })
     });
     if (!r.ok) return { ok: false, erro: "A ponte recusou o envio (código " + r.status + ")." };
     return { ok: true, enviado: "mensagem entregue ao WhatsApp pela ponte para " + chatId };
