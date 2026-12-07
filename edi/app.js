@@ -3,7 +3,7 @@ const GROQ_MODEL = "openai/gpt-oss-120b";
 const MISTRAL_API_URL = "https://api.mistral.ai/v1/chat/completions";
 const MISTRAL_MODEL = "mistral-small-latest";
 const CONFIG_TABLE = "config";
-const APP_VERSION = "v87";
+const APP_VERSION = "v88";
 const WAKE_WORD = "alfi";
 const WAKE_VARIANTS = ["alfi", "alfie", "alfy", "auvi", "aufi", "alphie", "alphi"];
 // Palavras comuns que NÃO podem ativar (dista 1 letra de "alfi" ou de uma variante):
@@ -54,6 +54,7 @@ const SYSTEM_PROMPT = [
   "Quando Claudio pedir para esquecer ou apagar algo, use a ferramenta forget e confirme.",
   "Para perguntas sobre o tempo, use a ferramenta get_weather. Se o Claudio não disser a cidade, chame get_weather sem cidade mesmo assim: ela usa a localização atual do celular e nunca pergunte qual cidade antes.",
   "Quando Claudio pedir para ver ou ler as mensagens do WhatsApp, use a ferramenta get_messages e diga quem mandou e o que disseram.",
+  "Quando Claudio pedir para mandar, enviar ou responder uma mensagem de WhatsApp, use a ferramenta mandar_whatsapp com o telefone do destinatário e o texto; a mensagem abre pronta no WhatsApp e o Claudio confirma com um toque. Se não souber o número, pergunte antes ou consulte a memória; nunca invente um número.",
   "Para fazer uma ligação, use a ferramenta dial_phone com o número; se o número não estiver na memória, pergunte antes e sugira tomar nota para as próximas vezes.",
   "Quando o Claudio perguntar onde estamos, onde ele está, qual é essa rua ou em que cidade, use a ferramenta onde_estou e diga rua, bairro e cidade em uma frase natural, sem ler coordenadas.",
   "Você mantém a agenda do Claudio. Quando ele mencionar um compromisso, atividade ou tarefa com dia e horário (ex.: amanhã às 7h tenho reunião, quinta às 15h médico), use a ferramenta anotar_compromisso e confirme dizendo o dia e a hora com suas palavras.",
@@ -496,6 +497,23 @@ async function dialPhone(numero) {
   return { ok: true, abriu: "discador com o número pronto" };
 }
 
+async function mandarWhatsapp(telefone, texto) {
+  const digits = (telefone || "").replace(/[^0-9]/g, "");
+  if (digits.length < 10) {
+    return { ok: false, erro: "Número inválido ou incompleto. Preciso do número com DDD; se for fora do Brasil, com o código do país." };
+  }
+  const numero = digits.startsWith("55") && digits.length >= 12 ? digits : "55" + digits;
+  const msg = (texto || "").trim();
+  if (!msg) {
+    return { ok: false, erro: "Mensagem vazia: diga o texto que devo preparar." };
+  }
+  const link = "https://wa.me/" + numero + "?text=" + encodeURIComponent(msg);
+  try {
+    window.open(link, "_blank");
+  } catch (e) { /* segue */ }
+  return { ok: true, abriu: "o WhatsApp com a mensagem pronta para " + numero + "; o Claudio confirma o envio com um toque no botão enviar" };
+}
+
 async function getMessages() {
   try {
     const pluginN = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NotificationListener;
@@ -678,6 +696,21 @@ const TOOLS = [
       name: "get_messages",
       description: "Lê as mensagens novas do WhatsApp que chegaram no celular e as marca como lidas",
       parameters: { type: "object", properties: {} }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: "mandar_whatsapp",
+      description: "Prepara uma mensagem de WhatsApp: abre o WhatsApp com o texto pronto para o contato escolhido; o Claudio confirma o envio com um toque",
+      parameters: {
+        type: "object",
+        properties: {
+          telefone: { type: "string", description: "Número do destinatário com DDD, só dígitos, ex.: 11987654321; fora do Brasil com código do país" },
+          texto: { type: "string", description: "Texto da mensagem a preparar" }
+        },
+        required: ["telefone", "texto"]
+      }
     }
   },
   {
@@ -1486,6 +1519,8 @@ async function askGroq() {
             result = JSON.stringify(await getMessages());
           } else if (call.function.name === "dial_phone") {
             result = JSON.stringify(await dialPhone(args.numero || ""));
+          } else if (call.function.name === "mandar_whatsapp") {
+            result = JSON.stringify(await mandarWhatsapp(args.telefone || "", args.texto || ""));
           } else if (call.function.name === "remember") {
             const fato = (args.fato || "").trim();
             if (fato) {
